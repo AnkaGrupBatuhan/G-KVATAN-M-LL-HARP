@@ -19,19 +19,19 @@ permissions:
 jobs:
   build-windows-exe:
     runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/electron-userland/builder:22-wine
-    timeout-minutes: 25
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - name: Install project dependencies
         run: npm install --legacy-peer-deps
-
-      - name: Install Electron packager
-        run: npm install --no-save --legacy-peer-deps electron@33.2.1 electron-builder@25.1.8
 
       - name: Run unit tests
         run: npx --yes tsx --test src/game/flightPhysics.test.ts
@@ -42,18 +42,34 @@ jobs:
       - name: Build desktop web bundle (relative paths)
         run: npm run build:desktop
 
-      - name: Build Windows EXE (Portable & Installer)
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-        run: npx electron-builder --win --x64 --config electron-builder.json --publish never
+      - name: Package GOKVATAN.exe (fast native zip pack — no Wine/NSIS wait)
+        run: |
+          set -e
+          ELECTRON_VER="33.2.1"
+          OUT_DIR="release/GOKVATAN-Win"
+          rm -rf release electron-win.zip
+          mkdir -p "$OUT_DIR"
 
-      - name: Upload EXE artifacts
+          curl -fSL "https://github.com/electron/electron/releases/download/v${ELECTRON_VER}/electron-v${ELECTRON_VER}-win32-x64.zip" -o electron-win.zip
+          unzip -q electron-win.zip -d "$OUT_DIR"
+          rm -f electron-win.zip
+
+          # Remove Electron's default demo app so resources/app boots directly
+          rm -f "$OUT_DIR/resources/default_app.asar"
+          mkdir -p "$OUT_DIR/resources/app/electron"
+          cp -r dist "$OUT_DIR/resources/app/dist"
+          cp electron/main.cjs "$OUT_DIR/resources/app/electron/main.cjs"
+          cp package.json "$OUT_DIR/resources/app/package.json"
+
+          mv "$OUT_DIR/electron.exe" "$OUT_DIR/GOKVATAN.exe"
+          (cd release && zip -qr "GOKVATAN-Windows-x64.zip" "GOKVATAN-Win")
+          ls -lh release/GOKVATAN-Windows-x64.zip "$OUT_DIR/GOKVATAN.exe"
+
+      - name: Upload GOKVATAN.exe package
         uses: actions/upload-artifact@v4
         with:
           name: GOKVATAN-Windows-EXE
-          path: |
-            release/GOKVATAN-Portable-*.exe
-            release/GOKVATAN-Setup-*.exe
+          path: release/GOKVATAN-Windows-x64.zip
           if-no-files-found: error
           retention-days: 30
 
@@ -61,6 +77,4 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            release/GOKVATAN-Portable-*.exe
-            release/GOKVATAN-Setup-*.exe
+          files: release/GOKVATAN-Windows-x64.zip

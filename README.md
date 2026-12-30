@@ -2,12 +2,16 @@
 
 TAI KAAN (TF-X), Baykar KIZILELMA SİHA ve TCG Anadolu (L400) ile geliştirilmiş 3D açık dünya uçuş simülatörü.
 
-## Windows `.exe` Dosyası Nasıl Alınır? (GitHub Actions)
+## Windows `GOKVATAN.exe` Nasıl Alınır?
 
-Bu depo, kod GitHub'a gönderildiğinde otomatik olarak Windows `.exe` dosyası (hem **Portable / Taşınabilir** hem **Setup / Kurulum**) üreten bir GitHub Actions iş akışı içerir.
+### Yöntem 1 — GitHub Actions (Yaklaşık 1 dakika)
+1. Projeyi GitHub depona gönder.
+2. GitHub'da **Actions → Build Windows EXE (GOKVATAN)** iş akışını aç.
+3. Bitince **Artifacts → `GOKVATAN-Windows-EXE`** dosyasını indir, ZIP'i tamamen çıkar ve **`GOKVATAN-Win/GOKVATAN.exe`** dosyasını çift tıkla.
 
-1. Aşağıdaki **GitHub** düğmesiyle projeyi kendi GitHub depona gönder.
-2. GitHub'da deponun **Actions** sekmesini aç.
-3. **Build Windows EXE (GOKVATAN)** iş akışının tamamlanmasını bekle (gerekirse **Run workflow** ile manuel başlat).
-4. İş akışı bitince alt kısımdaki **Artifacts** bölümünden **`GOKVATAN-Windows-EXE`** dosyasını indir ve ZIP içinden `GOKVATAN-Portable-1.0.0-x64.exe` veya `GOKVATAN-Setup-1.0.0-x64.exe` dosyasını çalıştır.
-5. `F11` tuşuyla tam ekrana geçebilir, oyun içindeki alt çubuktan **HD 620** grafik profilini seçebilirsin.
+### Yöntem 2 — Kendi Bilgisayarında Tek Tık (`EXE_YAP.bat`)
+1. GitHub'dan **Code → Download ZIP** indir ve bir klasöre çıkar (Node.js LTS kurulu olmalı).
+2. Klasördeki **`EXE_YAP.bat`** dosyasını çift tıkla.
+3. İşlem bitince açılan **`release\GOKVATAN-Win`** klasöründeki **`GOKVATAN.exe`** dosyasını çalıştır.
+
+`F11` ile tam ekrana geçebilir, oyun içi alt çubuktan **HD 620** grafik profilini seçebilirsin.
