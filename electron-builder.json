@@ -1,0 +1,37 @@
+{
+  "appId": "com.gokvatan.simulator",
+  "productName": "GOKVATAN",
+  "electronVersion": "33.2.1",
+  "directories": {
+    "output": "release"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "package.json"
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      },
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      }
+    ],
+    "artifactName": "${productName}-${version}-${arch}-${target}.${ext}"
+  },
+  "portable": {
+    "artifactName": "GOKVATAN-Portable-${version}-x64.exe"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "GOKVATAN",
+    "artifactName": "GOKVATAN-Setup-${version}-x64.exe"
+  }
+}

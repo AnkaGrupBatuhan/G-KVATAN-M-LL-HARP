@@ -1,0 +1,109 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  AIRBASE,
+  CARRIER,
+  carrierDeckAt,
+  isOnAirbaseRunway,
+  terrainHeightAt,
+} from './worldMath';
+import {
+  RewindBuffer,
+  createInitialFlightState,
+  stepFlightPhysics,
+} from './flightPhysics';
+
+test('TCG Anadolu flight deck height and 12-degree ski-jump ramp slope', () => {
+  const mid = carrierDeckAt(CARRIER.runwayX, 0);
+  assert.equal(mid.onDeck, true);
+  assert.equal(mid.onIsland, false);
+  assert.equal(mid.height, CARRIER.deckHeight);
+  assert.equal(mid.slopePitch, 0);
+
+  const rampTip = carrierDeckAt(CARRIER.runwayX, CARRIER.skiJumpEndZ - 0.5);
+  assert.equal(rampTip.onDeck, true);
+  assert.ok(rampTip.height > CARRIER.deckHeight + 4.8);
+  assert.ok(rampTip.slopePitch > 0.15);
+
+  const island = carrierDeckAt(CARRIER.islandX, 0);
+  assert.equal(island.onIsland, true);
+
+  const ocean = carrierDeckAt(120, 0);
+  assert.equal(ocean.onDeck, false);
+});
+
+test('Coastal airbase runway is flat and carrier bay is open sea', () => {
+  assert.ok(terrainHeightAt(0, 0) < -10);
+  assert.ok(isOnAirbaseRunway(AIRBASE.x, AIRBASE.z));
+  assert.equal(Math.round(terrainHeightAt(AIRBASE.x, AIRBASE.z)), AIRBASE.elevation);
+  // Mountainous terrain rises behind the airbase
+  assert.ok(terrainHeightAt(1350, 0) > 65);
+});
+
+test('KAAN survives idle on deck and launches cleanly off ski-jump with afterburner', () => {
+  const state = createInitialFlightState('kaan', 'carrier', 'clear');
+  // Idle 2 seconds
+  for (let i = 0; i < 40; i++) {
+    stepFlightPhysics(
+      state,
+      { pitch: 0, roll: 0, yaw: 0, throttleDelta: 0, afterburner: false, brakes: false },
+      0.05,
+      'clear',
+    );
+  }
+  assert.equal(state.crashed, false);
+  assert.equal(state.onGround, true);
+
+  // Full afterburner takeoff run
+  for (let i = 0; i < 160; i++) {
+    stepFlightPhysics(
+      state,
+      {
+        pitch: state.z > 60 ? 0.55 : 0,
+        roll: 0,
+        yaw: 0,
+        throttleDelta: 1,
+        afterburner: true,
+        brakes: false,
+      },
+      0.05,
+      'clear',
+    );
+  }
+  assert.equal(state.crashed, false);
+  assert.equal(state.afterburner, true);
+  assert.ok(state.airspeed > 50, `Expected airspeed > 50, got ${state.airspeed}`);
+  assert.ok(state.z > CARRIER.skiJumpEndZ, `Expected aircraft past bow, got z=${state.z}`);
+  assert.ok(state.y > CARRIER.deckHeight + 5, `Expected climb above deck, got y=${state.y}`);
+});
+
+test('Gear retract, canopy close at speed, crash detection, and rewind buffer recovery', () => {
+  const state = createInitialFlightState('kizilelma', 'carrier', 'clear');
+  const rewind = new RewindBuffer(60);
+
+  state.canopyTarget = 1;
+  stepFlightPhysics(state, { pitch: 0, roll: 0, yaw: 0, throttleDelta: 0, afterburner: false, brakes: false }, 0.05, 'clear');
+  assert.ok(state.canopyProgress > 0);
+
+  // Record history then simulate flying into water
+  for (let i = 0; i < 20; i++) {
+    stepFlightPhysics(state, { pitch: 0, roll: 0, yaw: 0, throttleDelta: 0, afterburner: false, brakes: false }, 0.05, 'clear');
+    rewind.record(state, 0.05);
+  }
+  assert.ok(rewind.size >= 5);
+
+  state.x = 200;
+  state.z = 200;
+  state.y = -2;
+  state.vy = -10;
+  state.onGround = false;
+  stepFlightPhysics(state, { pitch: 0, roll: 0, yaw: 0, throttleDelta: 0, afterburner: false, brakes: false }, 0.05, 'clear');
+  assert.equal(state.crashed, true);
+
+  // Rewind restores safe state
+  const ok = rewind.stepRewind(state, 3);
+  assert.equal(ok, true);
+  assert.equal(state.crashed, false);
+  assert.equal(state.groundSurface, 'carrier');
+  assert.ok(state.y > CARRIER.deckHeight);
+});

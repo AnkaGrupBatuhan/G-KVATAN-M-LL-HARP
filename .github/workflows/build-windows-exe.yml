@@ -1,0 +1,65 @@
+name: Build Windows EXE (GOKVATAN)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install project dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Install Electron packager
+        run: npm install --no-save --legacy-peer-deps electron@33.2.1 electron-builder@25.1.8
+
+      - name: Run unit tests
+        run: npx --yes tsx --test src/game/flightPhysics.test.ts
+
+      - name: Type-check
+        run: npm run lint
+
+      - name: Build desktop web bundle (relative paths)
+        run: npm run build:desktop
+
+      - name: Build Windows EXE (Portable & Installer)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npx electron-builder --win --x64 --config electron-builder.json --publish never
+
+      - name: Upload EXE artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: GOKVATAN-Windows-EXE
+          path: |
+            release/GOKVATAN-Portable-*.exe
+            release/GOKVATAN-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Create GitHub Release on version tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/GOKVATAN-Portable-*.exe
+            release/GOKVATAN-Setup-*.exe

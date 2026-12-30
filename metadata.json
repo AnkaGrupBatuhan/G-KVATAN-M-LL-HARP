@@ -1,0 +1,6 @@
+{
+  "name": "GÖKVATAN",
+  "description": "KAAN, KIZILELMA SİHA ve TCG Anadolu (L400) ile gerçekçi 3D Türk açık dünya uçuş simülatörü.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

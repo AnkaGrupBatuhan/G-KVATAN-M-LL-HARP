@@ -1,11 +1,13 @@
-<div align="center">
+# GÖKVATAN — 3D Türk Uçuş Simülatörü
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+TAI KAAN (TF-X), Baykar KIZILELMA SİHA ve TCG Anadolu (L400) ile geliştirilmiş 3D açık dünya uçuş simülatörü.
 
-  <h1>Built with AI Studio</h2>
+## Windows `.exe` Dosyası Nasıl Alınır? (GitHub Actions)
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+Bu depo, kod GitHub'a gönderildiğinde otomatik olarak Windows `.exe` dosyası (hem **Portable / Taşınabilir** hem **Setup / Kurulum**) üreten bir GitHub Actions iş akışı içerir.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+1. Aşağıdaki **GitHub** düğmesiyle projeyi kendi GitHub depona gönder.
+2. GitHub'da deponun **Actions** sekmesini aç.
+3. **Build Windows EXE (GOKVATAN)** iş akışının tamamlanmasını bekle (gerekirse **Run workflow** ile manuel başlat).
+4. İş akışı bitince alt kısımdaki **Artifacts** bölümünden **`GOKVATAN-Windows-EXE`** dosyasını indir ve ZIP içinden `GOKVATAN-Portable-1.0.0-x64.exe` veya `GOKVATAN-Setup-1.0.0-x64.exe` dosyasını çalıştır.
+5. `F11` tuşuyla tam ekrana geçebilir, oyun içindeki alt çubuktan **HD 620** grafik profilini seçebilirsin.
