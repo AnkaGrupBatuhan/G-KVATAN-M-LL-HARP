@@ -1,0 +1,73 @@
+name: Build macOS App (GOKVATAN)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+concurrency:
+  group: build-macos-app-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos-app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      matrix:
+        include:
+          - arch: arm64
+            label: AppleSilicon-arm64
+          - arch: x64
+            label: Intel-x64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install project dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Run unit tests
+        run: npx --yes tsx --test src/game/flightPhysics.test.ts
+
+      - name: Type-check
+        run: npm run lint
+
+      - name: Build desktop web bundle (relative paths)
+        run: npm run build:desktop
+
+      - name: Package GOKVATAN.app (${{ matrix.label }})
+        run: |
+          set -euo pipefail
+          bash scripts/pack-mac.sh "${{ matrix.arch }}"
+          OUT_DIR="release/GOKVATAN-Mac-${{ matrix.arch }}"
+          ZIP_NAME="GOKVATAN-macOS-${{ matrix.label }}.zip"
+          (cd "$OUT_DIR" && zip -ry "../$ZIP_NAME" "GOKVATAN.app")
+          ls -lh "release/$ZIP_NAME"
+
+      - name: Upload GOKVATAN macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GOKVATAN-macOS-${{ matrix.label }}
+          path: release/GOKVATAN-macOS-${{ matrix.label }}.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Create GitHub Release on version tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/GOKVATAN-macOS-${{ matrix.label }}.zip

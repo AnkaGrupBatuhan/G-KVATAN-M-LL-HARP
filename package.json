@@ -11,6 +11,7 @@
     "build": "vite build",
     "build:desktop": "vite build --base=./",
     "dist:win": "npm run build:desktop && electron-builder --win --x64 --config electron-builder.json --publish never",
+    "dist:mac": "npm run build:desktop && electron-builder --mac --config electron-builder.json --publish never",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js release",
     "lint": "tsc --noEmit"

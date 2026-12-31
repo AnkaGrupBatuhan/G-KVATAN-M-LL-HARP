@@ -15,23 +15,23 @@ export type AtcClipKey =
 
 const ATC_CLIPS: Record<AtcClipKey, { url: string; subtitle: string }> = {
   carrier_approach: {
-    url: '/assets/aistudio/ElevenLabs_audio_elevenlabs-v4_TCG_Anadolu__L4_2026-12-31T08_18_25_8dd9d303.mp3',
+    url: './assets/aistudio/ElevenLabs_audio_elevenlabs-v4_TCG_Anadolu__L4_2026-12-31T08_18_25_8dd9d303.mp3',
     subtitle: 'TCG Anadolu, L-400. Yaklaştın. Dikkatli iniş yap.',
   },
   takeoff: {
-    url: '/assets/aistudio/ElevenLabs_audio_elevenlabs-v4__warmly__Kalk___2026-12-31T08_19_20_e4e4b79e.mp3',
+    url: './assets/aistudio/ElevenLabs_audio_elevenlabs-v4__warmly__Kalk___2026-12-31T08_19_20_e4e4b79e.mp3',
     subtitle: 'Kalkış izni serbest. İyi uçuşlar.',
   },
   kaan_board: {
-    url: '/assets/aistudio/ElevenLabs_audio_elevenlabs-v4_KAAN_muharip_u__2026-12-31T08_21_22_08caf4d4.mp3',
+    url: './assets/aistudio/ElevenLabs_audio_elevenlabs-v4_KAAN_muharip_u__2026-12-31T08_21_22_08caf4d4.mp3',
     subtitle: 'KAAN muharip uçağına gidelim.',
   },
   kizilelma_fly: {
-    url: '/assets/aistudio/ElevenLabs_audio_elevenlabs-v4_K_z_lelma_y__u__2026-12-31T08_21_24_530e8606.mp3',
+    url: './assets/aistudio/ElevenLabs_audio_elevenlabs-v4_K_z_lelma_y__u__2026-12-31T08_21_24_530e8606.mp3',
     subtitle: "Kızılelma'yı uçuralım.",
   },
   landing_clear: {
-    url: '/assets/aistudio/ElevenLabs_audio_elevenlabs-v4__ni__serbest._K_2026-12-31T08_20_24_ef8bfb8b.mp3',
+    url: './assets/aistudio/ElevenLabs_audio_elevenlabs-v4__ni__serbest._K_2026-12-31T08_20_24_ef8bfb8b.mp3',
     subtitle: 'İniş serbest. Kanatları kapatın ve tekerlekleri açın.',
   },
 };
