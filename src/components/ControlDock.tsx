@@ -74,11 +74,17 @@ export function ControlDock({
             <select
               aria-label="Hava Aracı"
               value={hud.aircraftId}
+              disabled={hud.entity === 'aircraft'}
+              title={
+                hud.entity === 'aircraft'
+                  ? 'Uçak içindeyken geçiş yapılamaz — önce inin [F]'
+                  : 'Hava aracı seç'
+              }
               onChange={(e) => {
                 e.currentTarget.blur();
                 onSetAircraft(e.target.value as AircraftId);
               }}
-              className="rounded border border-white/15 bg-slate-900 px-1.5 py-1 text-xs text-slate-100"
+              className="rounded border border-white/15 bg-slate-900 px-1.5 py-1 text-xs text-slate-100 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <option value="kaan">KAAN</option>
               <option value="kizilelma">KIZILELMA</option>
@@ -97,6 +103,7 @@ export function ControlDock({
               <option value="gcs">YKİ Konteyner</option>
               <option value="pilot">Pilot</option>
               <option value="vehicle">4x4 Araç</option>
+              <option value="motor">Motor</option>
             </select>
           </div>
 
@@ -290,6 +297,7 @@ export function ControlDock({
               </option>
               <option value="carrier">TCG Anadolu</option>
               <option value="airborne">Havada Başla</option>
+              <option value="container">YKİ Konteyner</option>
               {AIRPORTS.map((ap) => (
                 <option key={ap.id} value={ap.id}>
                   {ap.shortName}

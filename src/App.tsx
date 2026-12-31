@@ -53,6 +53,7 @@ const INITIAL_HUD: HudSnapshot = {
   lockTargetId: null,
   lockTargetName: '',
   lockDistM: 0,
+  lockProgress: 0,
   lockReady: false,
   lockScreenX: 0,
   lockScreenY: 0,

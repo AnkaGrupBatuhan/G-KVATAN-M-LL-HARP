@@ -1,9 +1,12 @@
 /**
  * Pure deterministic world geometry & elevation queries (zero Three.js dependency).
  * Expanded 13km x 13km open-world Turkish theater (units: meters, Y up):
- * - TCG Anadolu (L400) sits out in the middle of open sea at (0, 0, 0), enlarged to a comfortable
- *   realistic-plus landing size (280m x 42m) facing +Z.
- * - Gentle coastal plains & reduced mountain heights surround the wide bay with 4 paved airports.
+ * - TCG Anadolu (L400) sits out in the middle of open sea at (0, 0, 0) (280m x 42m).
+ * - ONE huge, fully detailed paved airport (Ege Ana Hava Üssü) sits cleanly on a flat plateau
+ *   on the eastern Anatolian coast with parallel taxiway, hangar bay, control tower, fuel farm,
+ *   walkable YKİ container station, 4x4 vehicle, motorcycle, and scenic graded coastal highways!
+ * - Balanced Anatolian mountain ridges (170m-285m peaks) frame the theater behind the airport
+ *   and across the northern/southern bays while keeping all approaches wide and clear.
  */
 
 export const WORLD_RADIUS = 6500;
@@ -11,29 +14,29 @@ export const WORLD_RADIUS = 6500;
 export const CARRIER = {
   x: 0,
   z: 0,
-  length: 280, // Enlarged comfortable L400 flight deck for jet landings (m)
+  length: 280,
   halfLength: 140,
   deckWidth: 42,
   halfWidth: 21,
-  deckHeight: 16.5, // Main flat flight deck Y
-  skiJumpStartZ: 92, // Start of curved 12-degree ski-jump ramp
-  skiJumpEndZ: 140, // Bow tip
+  deckHeight: 16.5,
+  skiJumpStartZ: 92,
+  skiJumpEndZ: 140,
   skiJumpRise: 6.2,
   islandX: 15.8,
   islandMinX: 12.2,
   islandMaxX: 20.6,
   islandMinZ: -54,
   islandMaxZ: 40,
-  runwayX: -3.8, // Wide clear flight lane centerline
-  spawnZ: -96, // Aft deck spot facing +Z ski-jump ramp
+  runwayX: -3.8,
+  spawnZ: -96,
 };
 
 export interface AirportDef {
-  id: 'anadolu_base' | 'izmir_base' | 'kuzey_base' | 'guney_base';
+  id: 'anadolu_base';
   name: string;
   shortName: string;
-  x: number;
-  z: number;
+  x: number; // Main runway centerline X
+  z: number; // Main runway center Z
   elevation: number;
   runwayWidth: number;
   runwayLength: number;
@@ -41,6 +44,8 @@ export interface AirportDef {
   maxX: number;
   minZ: number;
   maxZ: number;
+  taxiX: number; // Parallel taxiway centerline X
+  taxiWidth: number;
   apronMinX: number;
   apronMaxX: number;
   apronMinZ: number;
@@ -52,86 +57,88 @@ export const AIRPORTS: AirportDef[] = [
     id: 'anadolu_base',
     name: 'Ege Ana Hava Üssü',
     shortName: 'Ege Üssü',
-    x: 2150,
-    z: 120,
+    x: 2240,
+    z: 0,
     elevation: 20.0,
-    runwayWidth: 52,
-    runwayLength: 780,
-    minX: 2124,
-    maxX: 2176,
-    minZ: -270,
-    maxZ: 510,
-    apronMinX: 2040,
-    apronMaxX: 2210,
-    apronMinZ: -310,
-    apronMaxZ: 540,
-  },
-  {
-    id: 'izmir_base',
-    name: 'İzmir Kıyı Havalimanı',
-    shortName: 'İzmir',
-    x: -2380,
-    z: 1560,
-    elevation: 18.0,
-    runwayWidth: 50,
-    runwayLength: 720,
-    minX: -2405,
-    maxX: -2355,
-    minZ: 1200,
-    maxZ: 1920,
-    apronMinX: -2475,
-    apronMaxX: -2325,
-    apronMinZ: 1160,
-    apronMaxZ: 1960,
-  },
-  {
-    id: 'kuzey_base',
-    name: 'Karadeniz Kuzey Üssü',
-    shortName: 'Kuzey Üs',
-    x: 920,
-    z: -2820,
-    elevation: 22.0,
-    runwayWidth: 50,
-    runwayLength: 740,
-    minX: 895,
-    maxX: 945,
-    minZ: -3190,
-    maxZ: -2450,
-    apronMinX: 825,
-    apronMaxX: 975,
-    apronMinZ: -3230,
-    apronMaxZ: -2410,
-  },
-  {
-    id: 'guney_base',
-    name: 'Akdeniz Ada Havalimanı',
-    shortName: 'Akdeniz',
-    x: -2480,
-    z: -1880,
-    elevation: 18.0,
-    runwayWidth: 48,
-    runwayLength: 680,
-    minX: -2504,
-    maxX: -2456,
-    minZ: -2220,
-    maxZ: -1540,
-    apronMinX: -2570,
-    apronMaxX: -2425,
-    apronMinZ: -2260,
-    apronMaxZ: -1500,
+    runwayWidth: 56,
+    runwayLength: 1120,
+    minX: 2212,
+    maxX: 2268,
+    minZ: -560,
+    maxZ: 560,
+    taxiX: 2135,
+    taxiWidth: 24,
+    apronMinX: 1990,
+    apronMaxX: 2360,
+    apronMinZ: -620,
+    apronMaxZ: 620,
   },
 ];
 
-// Primary airbase alias (with GCS container complex, rotating turbine & 4x4 vehicle)
+// Primary airbase alias with walkable YKİ container bay, turbine motor, 4x4, motorcycle & hangar
 export const AIRBASE = {
   ...AIRPORTS[0],
-  containerPos: { x: 2076, y: 20, z: 40 },
-  vehicleSpawn: { x: 2092, y: 20, z: 58 },
-  engineStandPos: { x: 2070, y: 20, z: 52 },
+  hangarPos: { x: 2046, y: 20.0, z: -220 },
+  towerPos: { x: 2052, y: 20.0, z: 240 },
+  containerPos: { x: 2055, y: 20.0, z: 45 },
+  containerDoorPos: { x: 2061.2, y: 20.0, z: 45 }, // Open doorway facing +X apron
+  containerInsidePos: { x: 2055.2, y: 20.0, z: 45 }, // Safe standing spot inside container
+  vehicleSpawn: { x: 2076, y: 20.0, z: 68 },
+  motorSpawn: { x: 2074, y: 20.0, z: 54 },
+  engineStandPos: { x: 2050, y: 20.0, z: 50 },
+  kaanParkPos: { x: 2135, y: 20.0 + 2.35, z: -60 },
+  kizilelmaParkPos: { x: 2102, y: 20.0 + 1.85, z: -12 },
+  highwayGatePos: { x: 1990, y: 20.0, z: 140 },
 };
 
-// Deckside compact GCS container on TCG Anadolu flush against starboard island aft face
+// Compact deckside GCS container on TCG Anadolu flush against starboard island aft face
 export const CARRIER_GCS_POS = { x: 10.6, y: CARRIER.deckHeight, z: -64 };
+
+export interface HighwaySegment {
+  points: Array<[number, number]>; // [x, z] waypoints across mainland & coastal loop
+  width: number;
+  elevation: number;
+}
+
+// Wide scenic paved highways (otoban) radiating from Ege Ana Hava Üssü for 4x4 & motorcycle roaming
+export const HIGHWAYS: HighwaySegment[] = [
+  // Main Coastal Ring Road looping west to the seafront overlook, north past bays, and south around ridges
+  {
+    width: 16,
+    elevation: 20.0,
+    points: [
+      [2055, 140],
+      [1960, 140],
+      [1860, 160],
+      [1800, 320],
+      [1830, 560],
+      [1940, 790],
+      [2160, 900],
+      [2460, 860],
+      [2680, 680],
+      [2720, 380],
+      [2690, 0],
+      [2720, -400],
+      [2640, -760],
+      [2400, -920],
+      [2100, -910],
+      [1860, -740],
+      [1810, -460],
+      [1860, -160],
+      [1960, -120],
+      [2055, -120],
+    ],
+  },
+  // Straight East-West Boulevard connecting airport apron entrance cleanly to ring road
+  {
+    width: 14,
+    elevation: 20.0,
+    points: [
+      [2095, 140],
+      [1960, 140],
+    ],
+  },
+];
 
 function hash2(ix: number, iz: number): number {
   const n = Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453123;
@@ -173,54 +180,101 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+function distToPolyline(x: number, z: number, pts: Array<[number, number]>): number {
+  let best = 1e9;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [ax, az] = pts[i];
+    const [bx, bz] = pts[i + 1];
+    const vx = bx - ax;
+    const vz = bz - az;
+    const lenSq = vx * vx + vz * vz || 1;
+    const t = clamp01(((x - ax) * vx + (z - az) * vz) / lenSq);
+    const px = ax + vx * t;
+    const pz = az + vz * t;
+    const d = Math.hypot(x - px, z - pz);
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+export function isOnHighway(x: number, z: number): boolean {
+  for (let i = 0; i < HIGHWAYS.length; i++) {
+    const hw = HIGHWAYS[i];
+    if (distToPolyline(x, z, hw.points) <= hw.width * 0.5 + 2) return true;
+  }
+  return false;
+}
+
 /**
  * Returns terrain height at (x, z). Negative values indicate seabed depth.
- * Keeps a wide open sea strait (radius ~1450m) around TCG Anadolu so the ship
- * sits squarely out in open water, and keeps hills gentle with reduced mountains!
+ * - Keeps a wide open sea strait around TCG Anadolu at (0, 0).
+ * - Shapes a realistic organic Aegean mainland with dramatic balanced mountain ranges (170m-285m)
+ *   behind the huge airport and scenic coastal hills across the northern & southern bays.
+ * - Cleanly flattens the single huge airport plateau AND grades the entire highway corridor!
  */
 export function terrainHeightAt(x: number, z: number): number {
-  // Huge open sea around TCG Anadolu (middle of the sea!)
+  // Open sea around TCG Anadolu (middle of the sea!)
   const distCarrier = Math.hypot(x - CARRIER.x, z - CARRIER.z);
-  const seaClearance = smoothstep(1380, 1780, distCarrier);
+  const seaClearance = smoothstep(1180, 1560, distCarrier);
 
-  // Eastern Anatolian mainland peninsula (hosts Ege Ana Hava Üssü) with organic bay curve
-  const coastWarp = Math.sin(z * 0.00125) * 280 + Math.cos(z * 0.00058 + 0.8) * 190;
-  const eastMask = smoothstep(1620 + coastWarp, 2120 + coastWarp, x) * smoothstep(5600, 3900, Math.hypot(x - 3200, z * 0.72));
+  // Main Eastern Anatolian coast with organic bays (hosts the single huge airport & highway ring)
+  const coastWarp = Math.sin(z * 0.00115) * 260 + Math.cos(z * 0.00052 + 0.9) * 180;
+  const eastMask =
+    smoothstep(1440 + coastWarp, 1880 + coastWarp, x) *
+    smoothstep(6100, 4100, Math.hypot(x - 3250, z * 0.72));
 
-  // Southwest coastal island (hosts İzmir Kıyı Havalimanı)
-  const swDist = Math.hypot((x + 2550) * 0.85, (z - 1650) * 0.9);
-  const swIsland = smoothstep(1450, 680, swDist);
+  // Scenic mountainous northern & southern coastal peninsulas framing the sea (no extra airports!)
+  const northDist = Math.hypot((x - 520) * 0.7, (z + 3250) * 0.92);
+  const northRidgeLand = smoothstep(1850, 760, northDist);
 
-  // Northern peninsula (hosts Karadeniz Kuzey Üssü)
-  const northDist = Math.hypot((x - 950) * 0.72, (z + 2950) * 0.95);
-  const northPeninsula = smoothstep(1550, 680, northDist);
+  const swDist = Math.hypot((x + 2850) * 0.85, (z - 1950) * 0.85);
+  const swMountainIsle = smoothstep(1680, 720, swDist);
 
-  // Northwest island (hosts Akdeniz Ada Havalimanı)
-  const nwDist = Math.hypot((x + 2520) * 0.95, (z + 1900) * 0.95);
-  const nwIsland = smoothstep(1320, 600, nwDist);
+  const nwDist = Math.hypot((x + 2650) * 0.9, (z + 2050) * 0.9);
+  const nwMountainIsle = smoothstep(1550, 680, nwDist);
 
-  const landMask = Math.max(eastMask, swIsland * 0.92, northPeninsula * 0.95, nwIsland * 0.88) * seaClearance;
+  const landMask = Math.max(eastMask, northRidgeLand * 0.96, swMountainIsle * 0.94, nwMountainIsle * 0.9) * seaClearance;
 
-  // Reduced gentle rolling relief (far fewer steep mountains!)
-  const n1 = fbm(x * 0.00095 + 3.1, z * 0.00095 - 1.7);
-  const n2 = fbm(x * 0.0024 - 4.3, z * 0.0024 + 2.4);
+  // Balanced dramatic ridges & rolling Anatolian hills (neither flat nor overwhelming!)
+  const n1 = fbm(x * 0.00085 + 3.1, z * 0.00085 - 1.7);
+  const n2 = fbm(x * 0.0022 - 4.3, z * 0.0022 + 2.4);
   const ridge = 1 - Math.abs(n1 * 2 - 1);
-  const hills = Math.pow(ridge, 1.9) * 145 + n2 * 44;
+  const baseHills = Math.pow(ridge, 1.65) * 185 + n2 * 52;
 
-  // Distant modest eastern ridge well behind the main airbase
-  const eastRidge = smoothstep(3200, 4400, x) * smoothstep(3800, 1200, Math.abs(z));
-  let rawHeight = -22 + landMask * (22 + hills * 0.48 + eastRidge * 110);
+  // Prominent background mountain spine east of the airport (keeps runway approach clear!)
+  const eastMountains = smoothstep(2850, 3950, x) * smoothstep(4200, 900, Math.abs(z));
+  const peakFactor = Math.pow(Math.max(0, fbm(x * 0.0012 + 7.2, z * 0.0012 - 2.3)), 1.25);
 
-  // Flatten every airport plateau cleanly so landings are butter-smooth
-  for (let i = 0; i < AIRPORTS.length; i++) {
-    const ap = AIRPORTS[i];
-    const dx = Math.max(0, Math.max(ap.apronMinX - x, x - ap.apronMaxX));
-    const dz = Math.max(0, Math.max(ap.apronMinZ - z, z - ap.apronMaxZ));
-    const dist = Math.hypot(dx, dz);
-    if (dist < 180) {
-      const flatten = 1 - smoothstep(0, 180, dist);
-      rawHeight = rawHeight * (1 - flatten) + ap.elevation * flatten;
-    }
+  // Scenic peaks on the offshore islands & northern peninsula
+  const northPeaks = northRidgeLand * (65 + Math.pow(ridge, 1.4) * 135);
+  const swPeaks = swMountainIsle * (55 + Math.pow(ridge, 1.4) * 125);
+  const nwPeaks = nwMountainIsle * (50 + Math.pow(ridge, 1.4) * 115);
+
+  let rawHeight =
+    -24 +
+    landMask * (22 + baseHills * 0.62) +
+    eastMountains * (105 + peakFactor * 165) * seaClearance +
+    Math.max(northPeaks, swPeaks, nwPeaks) * seaClearance * 0.55;
+
+  // Flatten the single huge airport plateau generously so nothing is ever buried or floating!
+  const ap = AIRPORTS[0];
+  const dx = Math.max(0, Math.max(ap.apronMinX - x, x - ap.apronMaxX));
+  const dz = Math.max(0, Math.max(ap.apronMinZ - z, z - ap.apronMaxZ));
+  const apDist = Math.hypot(dx, dz);
+  if (apDist < 260) {
+    const flatten = 1 - smoothstep(0, 260, apDist);
+    rawHeight = rawHeight * (1 - flatten) + ap.elevation * flatten;
+  }
+
+  // Smoothly grade the entire scenic highway corridor so roads & cars sit flush at 20.0m!
+  let hwMinDist = 1e9;
+  for (let i = 0; i < HIGHWAYS.length; i++) {
+    const d = distToPolyline(x, z, HIGHWAYS[i].points);
+    if (d < hwMinDist) hwMinDist = d;
+  }
+  if (hwMinDist < 72) {
+    const f = 1 - smoothstep(14, 72, hwMinDist);
+    rawHeight = rawHeight * (1 - f) + 20.0 * f;
   }
 
   return rawHeight;
@@ -233,9 +287,6 @@ export interface CarrierDeckQuery {
   onIsland: boolean;
 }
 
-/**
- * Exact enlarged TCG Anadolu (L400) flight deck height and curved ski-jump ramp slope.
- */
 export function carrierDeckAt(x: number, z: number): CarrierDeckQuery {
   const halfLen = CARRIER.halfLength;
   const bowTaper = z > 88 ? 1 - 0.14 * clamp01((z - 88) / 52) : 1;
@@ -265,28 +316,14 @@ export function carrierDeckAt(x: number, z: number): CarrierDeckQuery {
 }
 
 export function isOnAirbaseRunway(x: number, z: number): boolean {
-  for (let i = 0; i < AIRPORTS.length; i++) {
-    const ap = AIRPORTS[i];
-    if (x >= ap.apronMinX && x <= ap.apronMaxX && z >= ap.apronMinZ && z <= ap.apronMaxZ) {
-      return true;
-    }
-  }
-  return false;
+  const ap = AIRPORTS[0];
+  return x >= ap.apronMinX && x <= ap.apronMaxX && z >= ap.apronMinZ && z <= ap.apronMaxZ;
 }
 
 export function findAirportAt(x: number, z: number): AirportDef | null {
-  for (let i = 0; i < AIRPORTS.length; i++) {
-    const ap = AIRPORTS[i];
-    if (x >= ap.apronMinX && x <= ap.apronMaxX && z >= ap.apronMinZ && z <= ap.apronMaxZ) {
-      return ap;
-    }
-  }
-  return null;
+  return isOnAirbaseRunway(x, z) ? AIRPORTS[0] : null;
 }
 
-/**
- * Dynamic wave height matching the ocean shader GLSL waves.
- */
 export function waveHeightAt(x: number, z: number, time: number, stormFactor: number): number {
   const amp = 0.55 + stormFactor * 1.65;
   const w1 = Math.sin(x * 0.042 + z * 0.025 + time * 1.15) * 0.55;
@@ -317,7 +354,7 @@ export function sampleSurfaceAt(x: number, z: number, time: number, stormFactor:
   if (terrY > 0.2) {
     return {
       height: terrY,
-      surface: isOnAirbaseRunway(x, z) ? 'runway' : 'terrain',
+      surface: isOnAirbaseRunway(x, z) || isOnHighway(x, z) ? 'runway' : 'terrain',
       slopePitch: 0,
       islandBlocked: false,
     };

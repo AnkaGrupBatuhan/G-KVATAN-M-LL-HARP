@@ -613,7 +613,7 @@ export function buildKaanModel(textures: TextureLibrary, lowSpec = false): Aircr
   glareShield.position.set(0, 1.06, 5.15);
   root.add(glareShield);
 
-  // Side cockpit sills & warning panels
+  // Side cockpit sills, tactile switch banks & warning LED strips
   const consoleMat = new THREE.MeshStandardMaterial({ color: 0x1c2430, roughness: 0.78 });
   const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.36, 1.9), consoleMat);
   sideL.position.set(0.54, 0.86, 4.35);
@@ -621,19 +621,47 @@ export function buildKaanModel(textures: TextureLibrary, lowSpec = false): Aircr
   sideR.position.x = -0.54;
   root.add(sideL, sideR);
 
+  // Illuminated caution/switch indicator strips on left & right cockpit consoles
+  const btnGreenMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+  const btnAmberMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+  const btnSkyMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  for (let i = 0; i < 6; i++) {
+    const zPos = 3.72 + i * 0.24;
+    const ledL = new THREE.Mesh(
+      new THREE.BoxGeometry(0.05, 0.025, 0.07),
+      i % 3 === 0 ? btnAmberMat : btnGreenMat,
+    );
+    ledL.position.set(0.49, 1.055, zPos);
+    const ledR = new THREE.Mesh(
+      new THREE.BoxGeometry(0.05, 0.025, 0.07),
+      i % 2 === 0 ? btnSkyMat : btnGreenMat,
+    );
+    ledR.position.set(-0.49, 1.055, zPos);
+    root.add(ledL, ledR);
+  }
+
+  // Yellow/black Martin-Baker ejection seat pull handle loop between knees
+  const ejectHandle = new THREE.Mesh(
+    new THREE.TorusGeometry(0.055, 0.014, 6, 12),
+    new THREE.MeshBasicMaterial({ color: 0xfacc15 }),
+  );
+  ejectHandle.position.set(0, 0.78, 4.18);
+  ejectHandle.rotation.x = Math.PI * 0.35;
+  root.add(ejectHandle);
+
   // Beveled instrument panel backing + Live MFD screen cleanly elevated above nose spine
   const panelBack = new THREE.Mesh(
     new THREE.BoxGeometry(1.06, 0.44, 0.14),
     new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.85 }),
   );
-  panelBack.position.set(0, 1.02, 4.92);
+  panelBack.position.set(0, 1.07, 4.86);
   root.add(panelBack);
 
   const mfdScreen = new THREE.Mesh(
     new THREE.PlaneGeometry(0.88, 0.36),
     new THREE.MeshBasicMaterial({ map: displays.mfdTexture }),
   );
-  mfdScreen.position.set(0, 1.02, 4.84);
+  mfdScreen.position.set(0, 1.07, 4.78);
   mfdScreen.rotation.y = Math.PI;
   mfdScreen.rotation.x = 0.04;
   root.add(mfdScreen);
@@ -649,18 +677,23 @@ export function buildKaanModel(textures: TextureLibrary, lowSpec = false): Aircr
       side: THREE.DoubleSide,
     }),
   );
-  hudGlass.position.set(0, 1.38, 4.95);
+  hudGlass.position.set(0, 1.44, 4.89);
   hudGlass.rotation.y = Math.PI;
-  hudGlass.rotation.x = -0.18;
+  hudGlass.rotation.x = -0.14;
   root.add(hudGlass);
 
-  const stanchionGeo = new THREE.CylinderGeometry(0.015, 0.02, 0.36, 6);
+  const stanchionGeo = new THREE.CylinderGeometry(0.014, 0.018, 0.39, 6);
   const stMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.3 });
   const stL = new THREE.Mesh(stanchionGeo, stMat);
-  stL.position.set(0.24, 1.3, 4.95);
+  stL.position.set(0.24, 1.44, 4.89);
+  stL.rotation.x = -0.14;
   const stR = stL.clone();
   stR.position.x = -0.24;
-  root.add(stL, stR);
+  const hudTopBar = new THREE.Mesh(new THREE.BoxGeometry(0.51, 0.022, 0.032), stMat);
+  hudTopBar.position.set(0, 1.63, 4.864);
+  const hudBaseBar = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.038, 0.095), stMat);
+  hudBaseBar.position.set(0, 1.255, 4.918);
+  root.add(stL, stR, hudTopBar, hudBaseBar);
 
   // Canopy front windscreen arch framing cockpit view cleanly
   const wsCurve = new THREE.CatmullRomCurve3([
@@ -968,15 +1001,17 @@ export function buildKizilelmaModel(textures: TextureLibrary): AircraftRig {
   rw.castShadow = true;
   root.add(lw, rw);
 
-  // Animated flaperons
+  // Animated flaperons (flush along backward-swept trailing edge)
   const aileronLeft = new THREE.Group();
-  aileronLeft.position.set(3.05, 0.12, -2.65);
-  aileronLeft.add(new THREE.Mesh(buildTaperedWing(1, 0.56, 0.34, 1.75, -0.25, 0.06, 0.04), darkMat));
+  aileronLeft.position.set(3.05, 0.12, -3.16);
+  aileronLeft.rotation.y = -0.06;
+  aileronLeft.add(new THREE.Mesh(buildTaperedWing(1, 0.56, 0.34, 1.75, -0.18, 0.06, 0.04), darkMat));
   root.add(aileronLeft);
 
   const aileronRight = new THREE.Group();
-  aileronRight.position.set(-3.05, 0.12, -2.65);
-  aileronRight.add(new THREE.Mesh(buildTaperedWing(-1, 0.56, 0.34, 1.75, -0.25, 0.06, 0.04), darkMat));
+  aileronRight.position.set(-3.05, 0.12, -3.16);
+  aileronRight.rotation.y = 0.06;
+  aileronRight.add(new THREE.Mesh(buildTaperedWing(-1, 0.56, 0.34, 1.75, -0.18, 0.06, 0.04), darkMat));
   root.add(aileronRight);
 
   // 4. Twin Canted V-Tails with signature white horizontal stripes!
@@ -1084,13 +1119,13 @@ export function buildKizilelmaModel(textures: TextureLibrary): AircraftRig {
   r2.position.set(0, -0.82, 4.15);
   root.add(r1, r2);
 
-  // Nav & strobe lights
-  const navRed = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff2b2b }));
-  navRed.position.set(-5.05, 0.14, -2.6);
-  const navGreen = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), new THREE.MeshBasicMaterial({ color: 0x22ff66 }));
-  navGreen.position.set(5.05, 0.14, -2.6);
-  const strobe = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff3b3b }));
-  strobe.position.set(0, 0.98, -0.4);
+  // Nav & strobe lights (flush at wingtips; +X port = red, -X starboard = green)
+  const navRed = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff2b2b }));
+  navRed.position.set(5.06, 0.14, -2.9);
+  const navGreen = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), new THREE.MeshBasicMaterial({ color: 0x22ff66 }));
+  navGreen.position.set(-5.06, 0.14, -2.9);
+  const strobe = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff3b3b }));
+  strobe.position.set(0, 0.88, -0.4);
   root.add(navRed, navGreen, strobe);
 
   const elevatorDummy = new THREE.Group();

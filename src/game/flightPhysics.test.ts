@@ -6,6 +6,7 @@ import {
   CARRIER,
   carrierDeckAt,
   isOnAirbaseRunway,
+  isOnHighway,
   terrainHeightAt,
 } from './worldMath';
 import {
@@ -35,21 +36,17 @@ test('TCG Anadolu flight deck height and 12-degree ski-jump ramp slope', () => {
   assert.equal(ocean.onDeck, false);
 });
 
-test('Expanded world has open sea around TCG Anadolu, 4 flat airports, and gentler hills', () => {
+test('World has open sea around TCG Anadolu, 1 large elevated airport, coastal highway, and balanced mountains', () => {
   assert.ok(terrainHeightAt(0, 0) < -10);
-  assert.ok(terrainHeightAt(1000, 0) < -10);
+  assert.ok(terrainHeightAt(900, 0) < -10);
   assert.ok(isOnAirbaseRunway(AIRBASE.x, AIRBASE.z));
-  assert.equal(AIRPORTS.length, 4);
-  for (const ap of AIRPORTS) {
-    assert.ok(isOnAirbaseRunway(ap.x, ap.z), `Expected runway surface at ${ap.id}`);
-    assert.equal(
-      Math.round(terrainHeightAt(ap.x, ap.z)),
-      ap.elevation,
-      `Expected flat plateau elevation at ${ap.id}`,
-    );
-  }
-  // Distant gentle eastern hills rise modestly behind the main airbase
-  assert.ok(terrainHeightAt(3800, 0) > 40);
+  assert.equal(AIRPORTS.length, 1);
+  assert.equal(Math.round(terrainHeightAt(AIRBASE.x, AIRBASE.z)), AIRBASE.elevation);
+  // Coastal boulevard connects airport apron straight out to ring road
+  assert.ok(isOnHighway(2000, 140), 'Expected paved highway at entrance boulevard');
+  assert.ok(isOnHighway(1800, 320), 'Expected paved highway along coastal loop');
+  // Balanced dramatic Anatolian mountains rise behind the main airbase
+  assert.ok(terrainHeightAt(4000, 0) > 120, `Expected mountain ridge > 120m, got ${terrainHeightAt(4000, 0)}`);
   assert.ok(AIRCRAFT_SPECS.kaan.maxSpeed >= 300);
   assert.ok(AIRCRAFT_SPECS.kizilelma.maxSpeed >= 250);
 });

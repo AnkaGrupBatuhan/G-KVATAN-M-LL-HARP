@@ -1,24 +1,60 @@
 /**
- * Procedural Web Audio API synthesizer + Turkish AI ATC radio voice for GÖKVATAN:
- * - Dynamic jet turbine whine + filtered exhaust roar reacting to throttle & afterburner
- * - Canopy-open vs canopy-closed acoustic low-pass filter
- * - Radar lock tones, missile launch whoosh, explosion boom, and Turkish radio ATC callouts
+ * Authentic Military ATC Radio Audio Engine + Jet Turbine Synth for GÖKVATAN:
+ * - Plays the user's 5 custom ElevenLabs Turkish MP3 radio callouts routed through a
+ *   clean Web Audio API radio bandpass/compressor chain (zero robotic browser TTS!).
+ * - Procedural jet turbine whine, exhaust roar, afterburner boom, radar lock tone,
+ *   missile launch whoosh, explosion, and motorcycle/4x4 engine acoustics.
  */
+
+export type AtcClipKey =
+  | 'carrier_approach'
+  | 'takeoff'
+  | 'kaan_board'
+  | 'kizilelma_fly'
+  | 'landing_clear';
+
+const ATC_CLIPS: Record<AtcClipKey, { url: string; subtitle: string }> = {
+  carrier_approach: {
+    url: '/assets/aistudio/ElevenLabs_audio_elevenlabs-v4_TCG_Anadolu__L4_2026-12-31T08_18_25_8dd9d303.mp3',
+    subtitle: 'TCG Anadolu, L-400. Yaklaştın. Dikkatli iniş yap.',
+  },
+  takeoff: {
+    url: '/assets/aistudio/ElevenLabs_audio_elevenlabs-v4__warmly__Kalk___2026-12-31T08_19_20_e4e4b79e.mp3',
+    subtitle: 'Kalkış izni serbest. İyi uçuşlar.',
+  },
+  kaan_board: {
+    url: '/assets/aistudio/ElevenLabs_audio_elevenlabs-v4_KAAN_muharip_u__2026-12-31T08_21_22_08caf4d4.mp3',
+    subtitle: 'KAAN muharip uçağına gidelim.',
+  },
+  kizilelma_fly: {
+    url: '/assets/aistudio/ElevenLabs_audio_elevenlabs-v4_K_z_lelma_y__u__2026-12-31T08_21_24_530e8606.mp3',
+    subtitle: "Kızılelma'yı uçuralım.",
+  },
+  landing_clear: {
+    url: '/assets/aistudio/ElevenLabs_audio_elevenlabs-v4__ni__serbest._K_2026-12-31T08_20_24_ef8bfb8b.mp3',
+    subtitle: 'İniş serbest. Kanatları kapatın ve tekerlekleri açın.',
+  },
+};
 
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private radioInput: AudioNode | null = null;
+  private activeRadioSource: AudioBufferSourceNode | null = null;
+  private clipBuffers = new Map<AtcClipKey, AudioBuffer>();
+  private loadingClips = false;
+  private lastClipAt = new Map<AtcClipKey, number>();
+
   private jetOsc: OscillatorNode | null = null;
   private jetOscGain: GainNode | null = null;
   private roarGain: GainNode | null = null;
   private roarFilter: BiquadFilterNode | null = null;
   private abGain: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
+
   private muted = false;
   private initialized = false;
-  private trVoice: SpeechSynthesisVoice | null = null;
-  private lastAtcText = '';
-  private lastAtcAt = 0;
+  private lastSubAt = 0;
   private onAtcSubtitle: ((text: string) => void) | null = null;
 
   setAtcSubtitleListener(cb: (text: string) => void): void {
@@ -26,24 +62,53 @@ export class AudioEngine {
   }
 
   unlock(): void {
-    this.pickTurkishVoice();
     if (this.initialized) {
       if (this.ctx?.state === 'suspended') {
         void this.ctx.resume();
       }
+      if (this.clipBuffers.size === 0 && !this.loadingClips) {
+        void this.preloadAtcClips();
+      }
       return;
     }
     try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
       const ctx = new AudioCtx();
       this.ctx = ctx;
 
       const master = ctx.createGain();
-      master.gain.value = this.muted ? 0 : 0.34;
+      master.gain.value = this.muted ? 0 : 0.36;
       master.connect(ctx.destination);
       this.masterGain = master;
 
+      // Studio-clean military ATC radio chain: highpass -> subtle presence EQ -> lowpass -> soft compressor
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 210;
+      const presence = ctx.createBiquadFilter();
+      presence.type = 'peaking';
+      presence.frequency.value = 1650;
+      presence.Q.value = 1.0;
+      presence.gain.value = 2.5;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 4600;
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -16;
+      comp.ratio.value = 4;
+      const radioGain = ctx.createGain();
+      radioGain.gain.value = 1.65;
+      hp.connect(presence);
+      presence.connect(lp);
+      lp.connect(comp);
+      comp.connect(radioGain);
+      radioGain.connect(master);
+      this.radioInput = hp;
+
+      // Shared pink-ish noise buffer
       const bufSize = ctx.sampleRate * 2;
       const noiseBuf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
       const data = noiseBuf.getChannelData(0);
@@ -102,67 +167,120 @@ export class AudioEngine {
       this.roarFilter = roarFilter;
       this.abGain = abGain;
       this.initialized = true;
+
+      void this.preloadAtcClips();
     } catch {
-      // Fail silently
+      // Ignore audio init errors gracefully
     }
   }
 
-  private pickTurkishVoice(): void {
+  private async preloadAtcClips(): Promise<void> {
+    if (!this.ctx || this.loadingClips) return;
+    this.loadingClips = true;
+    const entries = Object.entries(ATC_CLIPS) as Array<[AtcClipKey, { url: string; subtitle: string }]>;
+    await Promise.all(
+      entries.map(async ([key, meta]) => {
+        try {
+          const res = await fetch(meta.url);
+          if (!res.ok) return;
+          const arr = await res.arrayBuffer();
+          if (!this.ctx) return;
+          const buf = await this.ctx.decodeAudioData(arr);
+          this.clipBuffers.set(key, buf);
+        } catch {
+          // Skip unavailable clip silently
+        }
+      }),
+    );
+    this.loadingClips = false;
+  }
+
+  /**
+   * Plays one of the user's authentic ElevenLabs Turkish ATC MP3 recordings through
+   * the Web Audio API military radio chain, with subtle squelch click & subtitle!
+   */
+  playAtcClip(key: AtcClipKey, priority = false, cooldownMs = 6000): void {
+    const meta = ATC_CLIPS[key];
+    const now = performance.now();
+    const last = this.lastClipAt.get(key) ?? 0;
+    if (!priority && now - last < cooldownMs) return;
+    this.lastClipAt.set(key, now);
+    this.lastSubAt = now;
+    this.onAtcSubtitle?.(meta.subtitle);
+
+    if (this.muted || !this.initialized || !this.ctx || !this.radioInput) return;
+
+    this.playServo('radio_beep');
+    const buf = this.clipBuffers.get(key);
+    if (!buf) {
+      // Lazy fetch+play on first gesture if preload still running
+      void fetch(meta.url)
+        .then((r) => (r.ok ? r.arrayBuffer() : null))
+        .then((arr) => (arr && this.ctx ? this.ctx.decodeAudioData(arr) : null))
+        .then((decoded) => {
+          if (!decoded) return;
+          this.clipBuffers.set(key, decoded);
+          if (!this.muted) this.startBufferOnRadio(decoded);
+        })
+        .catch(() => {});
+      return;
+    }
+
+    if (priority && this.activeRadioSource) {
+      try {
+        this.activeRadioSource.stop();
+      } catch {
+        // already stopped
+      }
+      this.activeRadioSource = null;
+    }
+    this.startBufferOnRadio(buf);
+  }
+
+  private startBufferOnRadio(buf: AudioBuffer): void {
+    if (!this.ctx || !this.radioInput) return;
     try {
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-      const voices = window.speechSynthesis.getVoices();
-      const exact = voices.find((v) => /^tr[-_]TR/i.test(v.lang));
-      const partial = voices.find((v) => v.lang.toLowerCase().startsWith('tr'));
-      this.trVoice = exact ?? partial ?? null;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(this.radioInput);
+      src.onended = () => {
+        if (this.activeRadioSource === src) {
+          this.activeRadioSource = null;
+          this.playServo('squelch_tail');
+        }
+      };
+      this.activeRadioSource = src;
+      src.start(this.ctx.currentTime + 0.06);
     } catch {
-      this.trVoice = null;
+      // ignore
     }
   }
 
   /**
-   * Speaks a Turkish ATC / tactical radio callout via Web Speech API with radio beep squelch.
+   * Subtitle + clean radio beep cue for short tactical events (lock, missile, kill, warnings).
    */
-  speakAtc(text: string, priority = false): void {
+  showRadioCallout(text: string, priority = false): void {
     const now = performance.now();
-    if (!priority && text === this.lastAtcText && now - this.lastAtcAt < 4500) return;
-    if (!priority && now - this.lastAtcAt < 1800) return;
-
-    this.lastAtcText = text;
-    this.lastAtcAt = now;
+    if (!priority && now - this.lastSubAt < 1800) return;
+    this.lastSubAt = now;
     this.onAtcSubtitle?.(text);
-
-    if (this.muted) return;
-    this.playServo('radio_beep');
-
-    try {
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-      if (!this.trVoice) this.pickTurkishVoice();
-      if (priority) {
-        window.speechSynthesis.cancel();
-      }
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = 'tr-TR';
-      if (this.trVoice) utter.voice = this.trVoice;
-      utter.rate = 1.06;
-      utter.pitch = 0.94;
-      utter.volume = 0.92;
-      window.speechSynthesis.speak(utter);
-    } catch {
-      // Subtitle still displays cleanly even if SpeechSynthesis is blocked
+    if (!this.muted) {
+      this.playServo('radio_beep');
     }
   }
 
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.34, this.ctx.currentTime, 0.05);
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.36, this.ctx.currentTime, 0.05);
     }
-    if (muted) {
+    if (muted && this.activeRadioSource) {
       try {
-        window.speechSynthesis?.cancel();
+        this.activeRadioSource.stop();
       } catch {
         // ignore
       }
+      this.activeRadioSource = null;
     }
   }
 
@@ -178,8 +296,17 @@ export class AudioEngine {
     isCockpit: boolean;
     canopyOpen: number;
     isVehicle: boolean;
+    isMotor?: boolean;
   }): void {
-    if (!this.initialized || !this.ctx || !this.jetOsc || !this.jetOscGain || !this.roarGain || !this.roarFilter || !this.abGain) {
+    if (
+      !this.initialized ||
+      !this.ctx ||
+      !this.jetOsc ||
+      !this.jetOscGain ||
+      !this.roarGain ||
+      !this.roarFilter ||
+      !this.abGain
+    ) {
       return;
     }
     const t = this.ctx.currentTime;
@@ -190,10 +317,19 @@ export class AudioEngine {
       return;
     }
 
+    if (params.isMotor) {
+      this.jetOsc.frequency.setTargetAtTime(92 + params.throttle * 185, t, 0.06);
+      this.jetOscGain.gain.setTargetAtTime(0.05 + params.throttle * 0.09, t, 0.06);
+      this.roarGain.gain.setTargetAtTime(0.03 + params.throttle * 0.06, t, 0.06);
+      this.roarFilter.frequency.setTargetAtTime(340, t, 0.08);
+      this.abGain.gain.setTargetAtTime(0, t, 0.08);
+      return;
+    }
+
     if (params.isVehicle) {
-      this.jetOsc.frequency.setTargetAtTime(65 + params.throttle * 95, t, 0.08);
-      this.jetOscGain.gain.setTargetAtTime(0.06 + params.throttle * 0.08, t, 0.08);
-      this.roarGain.gain.setTargetAtTime(0.05 + params.throttle * 0.08, t, 0.08);
+      this.jetOsc.frequency.setTargetAtTime(60 + params.throttle * 90, t, 0.08);
+      this.jetOscGain.gain.setTargetAtTime(0.055 + params.throttle * 0.075, t, 0.08);
+      this.roarGain.gain.setTargetAtTime(0.045 + params.throttle * 0.07, t, 0.08);
       this.roarFilter.frequency.setTargetAtTime(220, t, 0.08);
       this.abGain.gain.setTargetAtTime(0, t, 0.08);
       return;
@@ -202,13 +338,13 @@ export class AudioEngine {
     const muffle = params.isCockpit ? 0.55 + params.canopyOpen * 0.45 : 1.0;
     const freq = 180 + params.throttle * 420 + (params.afterburner ? 90 : 0);
     this.jetOsc.frequency.setTargetAtTime(freq, t, 0.1);
-    this.jetOscGain.gain.setTargetAtTime((0.025 + params.throttle * 0.065) * muffle, t, 0.1);
+    this.jetOscGain.gain.setTargetAtTime((0.02 + params.throttle * 0.055) * muffle, t, 0.1);
 
-    const speedNoise = Math.min(1, params.airspeed / 190) * 0.14;
-    this.roarGain.gain.setTargetAtTime((0.04 + params.throttle * 0.24 + speedNoise) * muffle, t, 0.08);
-    this.roarFilter.frequency.setTargetAtTime((240 + params.throttle * 980) * muffle, t, 0.1);
+    const speedNoise = Math.min(1, params.airspeed / 190) * 0.12;
+    this.roarGain.gain.setTargetAtTime((0.035 + params.throttle * 0.21 + speedNoise) * muffle, t, 0.08);
+    this.roarFilter.frequency.setTargetAtTime((240 + params.throttle * 940) * muffle, t, 0.1);
 
-    this.abGain.gain.setTargetAtTime(params.afterburner ? 0.42 * muffle : 0, t, 0.08);
+    this.abGain.gain.setTargetAtTime(params.afterburner ? 0.36 * muffle : 0, t, 0.08);
   }
 
   playServo(
@@ -219,6 +355,7 @@ export class AudioEngine {
       | 'crash'
       | 'checkpoint'
       | 'radio_beep'
+      | 'squelch_tail'
       | 'lock_beep'
       | 'locked'
       | 'missile'
@@ -226,6 +363,24 @@ export class AudioEngine {
   ): void {
     if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
     const t = this.ctx.currentTime;
+
+    if (kind === 'squelch_tail' && this.noiseBuf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.value = 2400;
+      filt.Q.value = 1.4;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.05, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
+      src.connect(filt);
+      filt.connect(gain);
+      gain.connect(this.masterGain);
+      src.start(t);
+      src.stop(t + 0.05);
+      return;
+    }
 
     if (kind === 'missile' && this.noiseBuf) {
       const src = this.ctx.createBufferSource();
@@ -298,18 +453,18 @@ export class AudioEngine {
       osc.start(t);
       osc.stop(t + 0.32);
     } else if (kind === 'radio_beep') {
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(1320, t);
-      gain.gain.setValueAtTime(0.04, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1240, t);
+      gain.gain.setValueAtTime(0.032, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
       osc.connect(gain);
       gain.connect(this.masterGain);
       osc.start(t);
-      osc.stop(t + 0.06);
+      osc.stop(t + 0.05);
     } else if (kind === 'lock_beep') {
       osc.type = 'sine';
       osc.frequency.setValueAtTime(980, t);
-      gain.gain.setValueAtTime(0.09, t);
+      gain.gain.setValueAtTime(0.08, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
       osc.connect(gain);
       gain.connect(this.masterGain);
@@ -319,7 +474,7 @@ export class AudioEngine {
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(1480, t);
       osc.frequency.setValueAtTime(1680, t + 0.09);
-      gain.gain.setValueAtTime(0.12, t);
+      gain.gain.setValueAtTime(0.11, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
       osc.connect(gain);
       gain.connect(this.masterGain);
@@ -349,7 +504,7 @@ export class AudioEngine {
 
   dispose(): void {
     try {
-      window.speechSynthesis?.cancel();
+      this.activeRadioSource?.stop();
       this.ctx?.close();
     } catch {
       // ignore

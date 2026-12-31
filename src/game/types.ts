@@ -2,16 +2,16 @@ export type AircraftId = 'kaan' | 'kizilelma';
 export type WeatherMode = 'clear' | 'fog' | 'storm' | 'snow';
 export type TimeOfDayMode = 'day' | 'sunset' | 'night' | 'auto';
 export type CameraMode = 'chase' | 'cockpit' | 'orbit' | 'carrier';
-export type ControlEntity = 'aircraft' | 'pilot' | 'vehicle' | 'gcs';
+export type ControlEntity = 'aircraft' | 'pilot' | 'vehicle' | 'motor' | 'gcs';
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 export type GraphicsPreset = 'auto' | 'hd620' | 'high';
 
 export type MissionId =
   | 'free_flight'
+  | 'carrier_landing'
   | 'air_intercept'
   | 'siha_strike'
-  | 'carrier_landing'
-  | 'airport_tour'
+  | 'base_explore'
   | 'storm_rescue';
 
 export interface MissionDef {
@@ -25,6 +25,7 @@ export interface MissionDef {
   waypoints: Array<{ x: number; y: number; z: number; label: string; radius: number }>;
   requireCarrierLanding?: boolean;
   startAsGcs?: boolean;
+  startAsPilot?: boolean;
   requireEnemyKills?: number;
   startAirborne?: boolean;
 }
@@ -151,7 +152,8 @@ export interface HudSnapshot {
   lockTargetName: string;
   lockDistM: number;
   lockReady: boolean;
-  lockScreenX: number; // -1..1 normalized screen projection (0 if offscreen)
+  lockProgress: number;
+  lockScreenX: number;
   lockScreenY: number;
   lockInView: boolean;
   missileCamActive: boolean;
@@ -175,7 +177,7 @@ export const MISSIONS: MissionDef[] = [
   {
     id: 'free_flight',
     title: 'Serbest Uçuş',
-    subtitle: 'Açık denizdeki TCG Anadolu ve 4 havalimanı arasında serbest görev',
+    subtitle: 'TCG Anadolu, büyük Ege Ana Üssü ve dağlık kıyılarda sınırsız serbest uçuş',
     aircraft: 'kaan',
     weather: 'clear',
     timeOfDay: 'day',
@@ -183,72 +185,66 @@ export const MISSIONS: MissionDef[] = [
     waypoints: [],
   },
   {
-    id: 'air_intercept',
-    title: 'Hava Sahası Önleme',
-    subtitle: 'T ile düşman uçağa kilitlen, havada Space ile Gökdoğan füzesi ateşle',
+    id: 'base_explore',
+    title: 'Üs, Konteyner ve Otoban',
+    subtitle: 'Ege Üssü’nde pilot olarak başla; konteynere gir, 4x4 veya motorla otobanda gez',
     aircraft: 'kaan',
     weather: 'clear',
     timeOfDay: 'day',
-    startLocation: 'carrier',
+    startLocation: 'airbase',
+    startAsPilot: true,
+    waypoints: [],
+  },
+  {
+    id: 'carrier_landing',
+    title: 'TCG Anadolu’ya İniş',
+    subtitle: 'Ege Ana Üssü’nden kalk, dağları aş ve açık denizdeki L400 güvertesine in',
+    aircraft: 'kaan',
+    weather: 'clear',
+    timeOfDay: 'sunset',
+    startLocation: 'airbase',
+    waypoints: [
+      { x: 1180, y: 150, z: -260, label: 'Kıyı Çıkışı', radius: 135 },
+      { x: 0, y: 115, z: -720, label: 'Son Yaklaşma', radius: 120 },
+      { x: 0, y: 50, z: -280, label: 'Pist Eşiği', radius: 95 },
+    ],
+    requireCarrierLanding: true,
+  },
+  {
+    id: 'air_intercept',
+    title: 'Hava Sahası Önleme',
+    subtitle: 'Geniş haritaya dağılmış düşmanları görsel menzilde bul (T kilit, Space füze)',
+    aircraft: 'kaan',
+    weather: 'clear',
+    timeOfDay: 'day',
+    startLocation: 'airbase',
     startAirborne: true,
     requireEnemyKills: 3,
     waypoints: [],
   },
   {
     id: 'siha_strike',
-    title: 'Kızılelma SİHA Taarruzu',
-    subtitle: 'YKİ konteynerinden Kızılelma uçur, 3 hedefi imha et (F ile YKİ/Uçak geçişi)',
+    title: 'Kızılelma YKİ Operasyonu',
+    subtitle: 'Konteynerden Kızılelma uçur; F tuşuyla insan olarak konteynere dön',
     aircraft: 'kizilelma',
     weather: 'clear',
     timeOfDay: 'sunset',
-    startLocation: 'carrier',
+    startLocation: 'airbase',
     startAsGcs: true,
-    startAirborne: true,
-    requireEnemyKills: 3,
     waypoints: [],
   },
   {
-    id: 'carrier_landing',
-    title: 'TCG Anadolu’ya İniş',
-    subtitle: 'Ege Üssü’nden kalk, açık denizdeki geniş güverteye yumuşak iniş yap',
-    aircraft: 'kaan',
-    weather: 'clear',
-    timeOfDay: 'sunset',
-    startLocation: 'airbase',
-    waypoints: [
-      { x: 1100, y: 140, z: -260, label: 'Kıyı Çıkışı', radius: 130 },
-      { x: 0, y: 110, z: -720, label: 'Son Yaklaşma', radius: 120 },
-      { x: 0, y: 50, z: -280, label: 'Pist Eşiği', radius: 95 },
-    ],
-    requireCarrierLanding: true,
-  },
-  {
-    id: 'airport_tour',
-    title: 'Havalimanları Devriyesi',
-    subtitle: 'Ege, Kuzey, Akdeniz ve İzmir havalimanları üzerinden uçuş yap',
-    aircraft: 'kaan',
-    weather: 'clear',
-    timeOfDay: 'day',
-    startLocation: 'airbase',
-    waypoints: [
-      { x: 920, y: 220, z: -2820, label: 'Kuzey Üssü', radius: 210 },
-      { x: -2480, y: 220, z: -1880, label: 'Akdeniz Havalimanı', radius: 210 },
-      { x: -2380, y: 220, z: 1560, label: 'İzmir Havalimanı', radius: 210 },
-      { x: 0, y: 140, z: 0, label: 'TCG Anadolu', radius: 180 },
-    ],
-  },
-  {
     id: 'storm_rescue',
-    title: 'Fırtına Görevi',
-    subtitle: 'Fırtınalı açık denizden Ege Ana Üssü’ne intikal et',
+    title: 'Fırtına İntikali',
+    subtitle: 'Fırtınalı açık denizden Ege Ana Üssü pistine güvenli iniş yap',
     aircraft: 'kaan',
     weather: 'storm',
     timeOfDay: 'sunset',
     startLocation: 'carrier',
     waypoints: [
-      { x: 520, y: 95, z: 680, label: 'Deniz Sinyali 1', radius: 130 },
-      { x: 1350, y: 120, z: 540, label: 'Kıyı Hattı', radius: 140 },
-      { x: 2150, y: 120, z: 120, label: 'Ege Ana Üssü', radius: 160 },
+      { x: 640, y: 120, z: 680, label: 'Deniz Sinyali', radius: 135 },
+      { x: 1520, y: 140, z: 540, label: 'Kıyı Hattı', radius: 145 },
+      { x: 2240, y: 115, z: 0, label: 'Ege Ana Üssü', radius: 165 },
     ],
   },
 ];

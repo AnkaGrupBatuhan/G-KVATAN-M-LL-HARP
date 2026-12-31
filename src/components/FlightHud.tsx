@@ -36,6 +36,7 @@ export function FlightHud({
   const isGcs = hud.entity === 'gcs';
   const isPilot = hud.entity === 'pilot';
   const isVehicle = hud.entity === 'vehicle';
+  const isMotor = hud.entity === 'motor';
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4">
@@ -43,7 +44,7 @@ export function FlightHud({
       {isGcs && (
         <div className="pointer-events-none fixed inset-0 border-[3px] border-emerald-400/50">
           <div className="absolute left-1/2 top-3 -translate-x-1/2 bg-slate-950/85 px-4 py-1 text-xs font-semibold tracking-[0.18em] text-emerald-300 uppercase border border-emerald-400/40">
-            YKİ Yer Kontrol İstasyonu · KIZILELMA Uzaktan Bağlantı [F: Uçak]
+            YKİ Yer Kontrol İstasyonu · KIZILELMA Uzaktan Bağlantı [F: Konteynere Dön]
           </div>
           <div className="absolute left-6 top-6 h-8 w-8 border-l-2 border-t-2 border-emerald-400/70" />
           <div className="absolute right-6 top-6 h-8 w-8 border-r-2 border-t-2 border-emerald-400/70" />
@@ -69,7 +70,8 @@ export function FlightHud({
             <Crosshair className={`h-5 w-5 ${hud.lockReady ? 'text-rose-400' : 'text-amber-300'}`} />
           </div>
           <div className="mt-1 whitespace-nowrap rounded bg-slate-950/80 px-1.5 py-0.5 text-center text-[10px] font-semibold hud-num text-rose-300">
-            {hud.lockTargetName} · {hud.lockDistM}m {hud.lockReady ? '· KİLİT' : ''}
+            {hud.lockTargetName} · {hud.lockDistM}m{' '}
+            {hud.lockReady ? '· KİLİT' : `· %${Math.round(hud.lockProgress * 100)}`}
           </div>
         </div>
       )}
@@ -143,7 +145,9 @@ export function FlightHud({
                       : 'border-amber-400/70 bg-amber-950/80 text-amber-200'
                   }`}
                 >
-                  {hud.lockReady ? 'KİLİTLENDİ' : 'KİLİTLENİYOR'}: {hud.lockTargetName} ({hud.lockDistM}m) · Space Atış
+                  {hud.lockReady
+                    ? `KİLİTLENDİ: ${hud.lockTargetName} (${hud.lockDistM}m) · Space Atış`
+                    : `KİLİTLENİYOR %${Math.round(hud.lockProgress * 100)}: ${hud.lockTargetName} (${hud.lockDistM}m)`}
                 </div>
               ) : (
                 <div className="rounded border border-white/10 bg-slate-950/65 px-2.5 py-0.5 text-slate-300">
@@ -265,9 +269,9 @@ export function FlightHud({
             {hud.nearbyPrompt}
           </div>
         )}
-        {(isPilot || isVehicle) && (
+        {(isPilot || isVehicle || isMotor) && (
           <div className="text-[11px] text-slate-300/90 hud-text-shadow">
-            {isPilot ? 'Pilot Modu' : '4x4 Destek Aracı'}
+            {isPilot ? 'Pilot Modu' : isMotor ? 'Spor Motosiklet' : '4x4 Destek Aracı'}
           </div>
         )}
       </div>

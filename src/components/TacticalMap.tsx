@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { AIRPORTS, CARRIER, WORLD_RADIUS, terrainHeightAt } from '../game/worldMath';
+import { AIRPORTS, CARRIER, HIGHWAYS, WORLD_RADIUS, terrainHeightAt } from '../game/worldMath';
 import type { HudSnapshot } from '../game/types';
 
 interface TacticalMapProps {
@@ -33,21 +33,26 @@ function getTerrainBackdrop(): HTMLCanvasElement {
         d[i + 1] = 28;
         d[i + 2] = 48;
         d[i + 3] = 235;
-      } else if (h < 35) {
-        d[i] = 40;
-        d[i + 1] = 74;
+      } else if (h < 42) {
+        d[i] = 42;
+        d[i + 1] = 76;
         d[i + 2] = 48;
         d[i + 3] = 240;
-      } else if (h < 85) {
-        d[i] = 62;
-        d[i + 1] = 88;
+      } else if (h < 115) {
+        d[i] = 68;
+        d[i + 1] = 92;
         d[i + 2] = 56;
         d[i + 3] = 245;
-      } else {
-        d[i] = 102;
-        d[i + 1] = 98;
-        d[i + 2] = 86;
+      } else if (h < 185) {
+        d[i] = 104;
+        d[i + 1] = 96;
+        d[i + 2] = 82;
         d[i + 3] = 245;
+      } else {
+        d[i] = 166;
+        d[i + 1] = 164;
+        d[i + 2] = 158;
+        d[i + 3] = 248;
       }
     }
   }
@@ -93,17 +98,33 @@ export function TacticalMap({ hud, expanded, onToggleExpand }: TacticalMapProps)
       ctx.fillText('L400', cp.x + 8, cp.y + 4);
     }
 
-    // 4 Paved Airports
+    // Scenic Coastal Highways (Otoban)
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
+    ctx.lineWidth = expanded ? 2.2 : 1.2;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    for (const seg of HIGHWAYS) {
+      if (seg.points.length < 2) continue;
+      ctx.beginPath();
+      seg.points.forEach(([hx, hz], idx) => {
+        const hp = toPx(hx, hz);
+        if (idx === 0) ctx.moveTo(hp.x, hp.y);
+        else ctx.lineTo(hp.x, hp.y);
+      });
+      ctx.stroke();
+    }
+
+    // Ege Ana Hava Üssü (single large paved airport)
     for (const ap of AIRPORTS) {
       const p = toPx(ap.x, ap.z);
       ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(p.x - 2.5, p.y - 5, 5, 10);
+      ctx.fillRect(p.x - 3, p.y - 6, 6, 12);
       ctx.strokeStyle = '#0c4a6e';
-      ctx.strokeRect(p.x - 2.5, p.y - 5, 5, 10);
+      ctx.strokeRect(p.x - 3, p.y - 6, 6, 12);
       if (expanded) {
         ctx.font = '600 10px "IBM Plex Mono", monospace';
         ctx.fillStyle = '#bae6fd';
-        ctx.fillText(ap.shortName, p.x + 7, p.y + 3);
+        ctx.fillText(ap.shortName, p.x + 8, p.y + 3);
       }
     }
 
