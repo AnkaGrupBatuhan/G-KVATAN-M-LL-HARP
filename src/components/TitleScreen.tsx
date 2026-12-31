@@ -136,7 +136,7 @@ export function TitleScreen({
       {/* Bottom flat inline control hint strip */}
       <div className="relative z-10 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-200/85 hud-text-shadow">
         <div>
-          W/S Yunuslama · A/D Yatış · Shift Art Yakıcı · G Tekerlek · K Kanopi · C Kamera · F Pilot · E Konteyner/Araç · Z Geri Al
+          W/S Yunuslama · A/D Yatış · Shift Art Yakıcı · T Kilit · Havada Space Füze · Tab Harita · G Tekerlek · K Kanopi · C Kamera · F Pilot/YKİ · E Araç · Z Geri Al
         </div>
         <div className="text-slate-300/75">
           HD 620 / 4 GB RAM Optimize

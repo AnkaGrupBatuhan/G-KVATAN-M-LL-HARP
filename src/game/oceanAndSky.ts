@@ -71,7 +71,7 @@ const _cGroundDay = new THREE.Color('#3b4c42');
 
 export function createSkySystem(sharedNoiseTex?: THREE.DataTexture): SkySystem {
   const noiseTex = sharedNoiseTex ?? createTileableNoiseTexture();
-  const geo = new THREE.SphereGeometry(4200, 20, 14);
+  const geo = new THREE.SphereGeometry(14500, 20, 14);
   const sunDir = new THREE.Vector3(0.4, 0.65, 0.5).normalize();
 
   const material = new THREE.ShaderMaterial({
@@ -231,8 +231,8 @@ export interface OceanSystem {
  */
 export function createOceanSystem(lowSpec: boolean, sharedNoiseTex?: THREE.DataTexture): OceanSystem {
   const noiseTex = sharedNoiseTex ?? createTileableNoiseTexture();
-  const segs = lowSpec ? 42 : 68;
-  const geo = new THREE.PlaneGeometry(5600, 5600, segs, segs);
+  const segs = lowSpec ? 48 : 76;
+  const geo = new THREE.PlaneGeometry(18000, 18000, segs, segs);
   geo.rotateX(-Math.PI / 2);
 
   const material = new THREE.ShaderMaterial({
@@ -319,23 +319,23 @@ export function createOceanSystem(lowSpec: boolean, sharedNoiseTex?: THREE.DataT
         float whitecap = smoothstep(0.62 - uStorm * 0.3, 1.05 - uStorm * 0.18, vWaveHeight + s2.b * 0.36);
         col = mix(col, mix(vec3(0.88, 0.93, 0.97), uHorizonColor, 0.25), whitecap * (0.28 + uStorm * 0.42));
 
-        // Animated bow wave & trailing stern wake around TCG Anadolu (L400)
-        if (abs(xz.x) < 58.0 && xz.y > -420.0 && xz.y < 130.0) {
-          float hullEdgeDist = abs(abs(xz.x) - 16.5);
-          float alongHull = smoothstep(-122.0, -100.0, xz.y) * smoothstep(126.0, 102.0, xz.y);
-          float sideFoam = smoothstep(8.0, 0.5, hullEdgeDist) * alongHull;
+        // Animated bow wave & trailing stern wake around enlarged TCG Anadolu (280m x 42m)
+        if (abs(xz.x) < 74.0 && xz.y > -500.0 && xz.y < 160.0) {
+          float hullEdgeDist = abs(abs(xz.x) - 21.5);
+          float alongHull = smoothstep(-146.0, -122.0, xz.y) * smoothstep(150.0, 122.0, xz.y);
+          float sideFoam = smoothstep(9.5, 0.6, hullEdgeDist) * alongHull;
 
-          float sternZ = -112.0 - xz.y;
+          float sternZ = -136.0 - xz.y;
           float wakeTrail = 0.0;
           if (sternZ > 0.0) {
-            float spread = 13.0 + sternZ * 0.14;
+            float spread = 17.5 + sternZ * 0.14;
             float wakeBand = smoothstep(spread, spread * 0.25, abs(xz.x));
-            float wakeFade = smoothstep(320.0, 15.0, sternZ);
+            float wakeFade = smoothstep(380.0, 18.0, sternZ);
             wakeTrail = wakeBand * wakeFade * smoothstep(0.28, 0.72, s1.b);
           }
 
-          float bowDist = abs(xz.y - (116.0 - abs(xz.x) * 1.1));
-          float bowV = smoothstep(8.5, 0.5, bowDist) * smoothstep(40.0, 8.0, abs(xz.x));
+          float bowDist = abs(xz.y - (140.0 - abs(xz.x) * 1.1));
+          float bowV = smoothstep(9.5, 0.6, bowDist) * smoothstep(48.0, 10.0, abs(xz.x));
           float bowWake = clamp((sideFoam * 0.85 + wakeTrail * 0.88 + bowV * 0.92) * (0.58 + s2.b * 0.5), 0.0, 1.0);
           vec3 foamColor = mix(vec3(0.92, 0.96, 1.0), vec3(0.32, 0.40, 0.50), uNight * 0.75);
           col = mix(col, foamColor, bowWake * 0.84);

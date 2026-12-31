@@ -8,9 +8,10 @@ export type GraphicsPreset = 'auto' | 'hd620' | 'high';
 
 export type MissionId =
   | 'free_flight'
+  | 'air_intercept'
+  | 'siha_strike'
   | 'carrier_landing'
-  | 'mountain_patrol'
-  | 'siha_night_launch'
+  | 'airport_tour'
   | 'storm_rescue';
 
 export interface MissionDef {
@@ -24,51 +25,44 @@ export interface MissionDef {
   waypoints: Array<{ x: number; y: number; z: number; label: string; radius: number }>;
   requireCarrierLanding?: boolean;
   startAsGcs?: boolean;
+  requireEnemyKills?: number;
+  startAirborne?: boolean;
 }
 
 export interface FlightState {
-  // Position in world space (meters, Y up)
   x: number;
   y: number;
   z: number;
-  // Velocity in world space (m/s)
   vx: number;
   vy: number;
   vz: number;
-  // Attitude (radians, Euler YXZ: yaw heading, pitch nose up +, roll right wing down +)
   yaw: number;
   pitch: number;
   roll: number;
-  // Angular rates (rad/s)
   yawRate: number;
   pitchRate: number;
   rollRate: number;
-  // Propulsion & surfaces
-  throttle: number; // 0..1
+  throttle: number;
   afterburner: boolean;
-  gearTarget: number; // 0 = retracted, 1 = extended
-  gearProgress: number; // 0..1 animated
-  canopyTarget: number; // 0 = closed, 1 = open
-  canopyProgress: number; // 0..1 animated
-  flaps: number; // 0..1
+  gearTarget: number;
+  gearProgress: number;
+  canopyTarget: number;
+  canopyProgress: number;
+  flaps: number;
   brakes: boolean;
-  // Computed flight metrics
-  airspeed: number; // m/s
-  aoa: number; // radians
+  airspeed: number;
+  aoa: number;
   gLoad: number;
   onGround: boolean;
   groundSurface: 'none' | 'carrier' | 'runway' | 'terrain' | 'water';
   stalling: boolean;
   crashed: boolean;
   crashReason: string;
-  // Control surface visual deflections (-1..1)
   elevatorInput: number;
   aileronInput: number;
   rudderInput: number;
-  // Fuel & mission progress
-  fuel: number; // 0..100
+  fuel: number;
   aircraftId: AircraftId;
-  // Time stamp
   simTime: number;
 }
 
@@ -98,6 +92,14 @@ export interface RewindSnapshot {
   simTime: number;
 }
 
+export interface MapMarkerEnemy {
+  id: number;
+  x: number;
+  z: number;
+  yaw: number;
+  locked: boolean;
+}
+
 export interface HudSnapshot {
   phase: GamePhase;
   entity: ControlEntity;
@@ -105,16 +107,18 @@ export interface HudSnapshot {
   cameraMode: CameraMode;
   weather: WeatherMode;
   timeOfDay: TimeOfDayMode;
-  clockHours: number; // 0..24
+  clockHours: number;
   missionId: MissionId;
   missionTitle: string;
   waypointIndex: number;
   waypointTotal: number;
   nextWaypointDist: number;
-  nextWaypointBearing: number; // relative angle in deg
+  nextWaypointBearing: number;
   missionComplete: boolean;
   missionOutcome: 'none' | 'victory' | 'crash';
   // Flight data
+  playerX: number;
+  playerZ: number;
   speedKnots: number;
   speedKmh: number;
   altitudeM: number;
@@ -139,8 +143,24 @@ export interface HudSnapshot {
   crashReason: string;
   fuelPct: number;
   // Rewind
-  rewindAvailable: number; // 0..100 %
+  rewindAvailable: number;
   rewinding: boolean;
+  // Combat, Missiles & Tactical Map
+  ammoMissiles: number;
+  lockTargetId: number | null;
+  lockTargetName: string;
+  lockDistM: number;
+  lockReady: boolean;
+  lockScreenX: number; // -1..1 normalized screen projection (0 if offscreen)
+  lockScreenY: number;
+  lockInView: boolean;
+  missileCamActive: boolean;
+  enemiesAlive: number;
+  enemiesKilled: number;
+  enemyKillGoal: number;
+  mapEnemies: MapMarkerEnemy[];
+  mapMissiles: Array<{ x: number; z: number }>;
+  atcSubtitle: string;
   // Interactions
   nearbyPrompt: string;
   carrierDistM: number;
@@ -155,7 +175,7 @@ export const MISSIONS: MissionDef[] = [
   {
     id: 'free_flight',
     title: 'Serbest Uçuş',
-    subtitle: 'TCG Anadolu ve Ege kıyılarında serbest görev',
+    subtitle: 'Açık denizdeki TCG Anadolu ve 4 havalimanı arasında serbest görev',
     aircraft: 'kaan',
     weather: 'clear',
     timeOfDay: 'day',
@@ -163,62 +183,72 @@ export const MISSIONS: MissionDef[] = [
     waypoints: [],
   },
   {
+    id: 'air_intercept',
+    title: 'Hava Sahası Önleme',
+    subtitle: 'T ile düşman uçağa kilitlen, havada Space ile Gökdoğan füzesi ateşle',
+    aircraft: 'kaan',
+    weather: 'clear',
+    timeOfDay: 'day',
+    startLocation: 'carrier',
+    startAirborne: true,
+    requireEnemyKills: 3,
+    waypoints: [],
+  },
+  {
+    id: 'siha_strike',
+    title: 'Kızılelma SİHA Taarruzu',
+    subtitle: 'YKİ konteynerinden Kızılelma uçur, 3 hedefi imha et (F ile YKİ/Uçak geçişi)',
+    aircraft: 'kizilelma',
+    weather: 'clear',
+    timeOfDay: 'sunset',
+    startLocation: 'carrier',
+    startAsGcs: true,
+    startAirborne: true,
+    requireEnemyKills: 3,
+    waypoints: [],
+  },
+  {
     id: 'carrier_landing',
     title: 'TCG Anadolu’ya İniş',
-    subtitle: 'Güverteye yaklaş, tekerlekleri aç ve yumuşak iniş yap',
+    subtitle: 'Ege Üssü’nden kalk, açık denizdeki geniş güverteye yumuşak iniş yap',
     aircraft: 'kaan',
     weather: 'clear',
     timeOfDay: 'sunset',
     startLocation: 'airbase',
     waypoints: [
-      { x: 350, y: 120, z: -200, label: 'Kıyı Çıkışı', radius: 90 },
-      { x: 0, y: 95, z: -480, label: 'Son Yaklaşma', radius: 85 },
-      { x: 0, y: 42, z: -200, label: 'Pist Eşiği', radius: 70 },
+      { x: 1100, y: 140, z: -260, label: 'Kıyı Çıkışı', radius: 130 },
+      { x: 0, y: 110, z: -720, label: 'Son Yaklaşma', radius: 120 },
+      { x: 0, y: 50, z: -280, label: 'Pist Eşiği', radius: 95 },
     ],
     requireCarrierLanding: true,
   },
   {
-    id: 'mountain_patrol',
-    title: 'Dağ Geçidi Devriyesi',
-    subtitle: 'Sisli havada dağlık kontrol noktalarından geç',
+    id: 'airport_tour',
+    title: 'Havalimanları Devriyesi',
+    subtitle: 'Ege, Kuzey, Akdeniz ve İzmir havalimanları üzerinden uçuş yap',
     aircraft: 'kaan',
-    weather: 'fog',
+    weather: 'clear',
     timeOfDay: 'day',
     startLocation: 'airbase',
     waypoints: [
-      { x: 860, y: 180, z: 320, label: 'Vadi Girişi', radius: 95 },
-      { x: 1180, y: 240, z: -200, label: 'Kartal Sırtı', radius: 95 },
-      { x: 960, y: 200, z: -760, label: 'Kuzey Geçidi', radius: 95 },
-      { x: 520, y: 150, z: -460, label: 'Deniz Dönüşü', radius: 95 },
-    ],
-  },
-  {
-    id: 'siha_night_launch',
-    title: 'Kızılelma Gece Kalkışı',
-    subtitle: 'Konteynerden SİHA’yı uzaktan kontrol et ve gece devriyesine çık',
-    aircraft: 'kizilelma',
-    weather: 'clear',
-    timeOfDay: 'night',
-    startLocation: 'carrier',
-    startAsGcs: true,
-    waypoints: [
-      { x: 0, y: 80, z: 420, label: 'Rampa Tırmanışı', radius: 95 },
-      { x: -340, y: 160, z: 680, label: 'Deniz Noktası', radius: 100 },
-      { x: 240, y: 180, z: 220, label: 'Gemi Gözetleme', radius: 100 },
+      { x: 920, y: 220, z: -2820, label: 'Kuzey Üssü', radius: 210 },
+      { x: -2480, y: 220, z: -1880, label: 'Akdeniz Havalimanı', radius: 210 },
+      { x: -2380, y: 220, z: 1560, label: 'İzmir Havalimanı', radius: 210 },
+      { x: 0, y: 140, z: 0, label: 'TCG Anadolu', radius: 180 },
     ],
   },
   {
     id: 'storm_rescue',
     title: 'Fırtına Görevi',
-    subtitle: 'Fırtınada dalgaların üzerinden alçak uçuşla üsse dön',
+    subtitle: 'Fırtınalı açık denizden Ege Ana Üssü’ne intikal et',
     aircraft: 'kaan',
     weather: 'storm',
     timeOfDay: 'sunset',
     startLocation: 'carrier',
     waypoints: [
-      { x: -240, y: 65, z: 460, label: 'Sinyal 1', radius: 95 },
-      { x: 260, y: 75, z: 720, label: 'Sinyal 2', radius: 95 },
-      { x: 760, y: 105, z: 240, label: 'Hava Üssü', radius: 100 },
+      { x: 520, y: 95, z: 680, label: 'Deniz Sinyali 1', radius: 130 },
+      { x: 1350, y: 120, z: 540, label: 'Kıyı Hattı', radius: 140 },
+      { x: 2150, y: 120, z: 120, label: 'Ege Ana Üssü', radius: 160 },
     ],
   },
 ];

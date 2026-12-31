@@ -1,9 +1,8 @@
 /**
- * Procedural Web Audio API synthesizer for GÖKVATAN:
+ * Procedural Web Audio API synthesizer + Turkish AI ATC radio voice for GÖKVATAN:
  * - Dynamic jet turbine whine + filtered exhaust roar reacting to throttle & afterburner
  * - Canopy-open vs canopy-closed acoustic low-pass filter
- * - Hydraulic landing gear servo & canopy actuator sounds
- * - Touchdown tire screech, wind rush, crash thud, and tactical UI tones
+ * - Radar lock tones, missile launch whoosh, explosion boom, and Turkish radio ATC callouts
  */
 
 export class AudioEngine {
@@ -14,10 +13,20 @@ export class AudioEngine {
   private roarGain: GainNode | null = null;
   private roarFilter: BiquadFilterNode | null = null;
   private abGain: GainNode | null = null;
+  private noiseBuf: AudioBuffer | null = null;
   private muted = false;
   private initialized = false;
+  private trVoice: SpeechSynthesisVoice | null = null;
+  private lastAtcText = '';
+  private lastAtcAt = 0;
+  private onAtcSubtitle: ((text: string) => void) | null = null;
+
+  setAtcSubtitleListener(cb: (text: string) => void): void {
+    this.onAtcSubtitle = cb;
+  }
 
   unlock(): void {
+    this.pickTurkishVoice();
     if (this.initialized) {
       if (this.ctx?.state === 'suspended') {
         void this.ctx.resume();
@@ -35,7 +44,6 @@ export class AudioEngine {
       master.connect(ctx.destination);
       this.masterGain = master;
 
-      // White/pink-ish noise buffer for jet exhaust & wind roar
       const bufSize = ctx.sampleRate * 2;
       const noiseBuf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
       const data = noiseBuf.getChannelData(0);
@@ -45,8 +53,8 @@ export class AudioEngine {
         b0 = 0.94 * b0 + w * 0.06;
         data[i] = b0 * 2.5 + w * 0.35;
       }
+      this.noiseBuf = noiseBuf;
 
-      // Main exhaust noise channel
       const roarSrc = ctx.createBufferSource();
       roarSrc.buffer = noiseBuf;
       roarSrc.loop = true;
@@ -60,7 +68,6 @@ export class AudioEngine {
       roarGain.connect(master);
       roarSrc.start();
 
-      // Afterburner crackle low rumble
       const abSrc = ctx.createBufferSource();
       abSrc.buffer = noiseBuf;
       abSrc.loop = true;
@@ -75,7 +82,6 @@ export class AudioEngine {
       abGain.connect(master);
       abSrc.start();
 
-      // Turbine high-pitched whine oscillator
       const osc = ctx.createOscillator();
       osc.type = 'sawtooth';
       osc.frequency.value = 220;
@@ -97,7 +103,52 @@ export class AudioEngine {
       this.abGain = abGain;
       this.initialized = true;
     } catch {
-      // Fail silently on restricted environments
+      // Fail silently
+    }
+  }
+
+  private pickTurkishVoice(): void {
+    try {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+      const voices = window.speechSynthesis.getVoices();
+      const exact = voices.find((v) => /^tr[-_]TR/i.test(v.lang));
+      const partial = voices.find((v) => v.lang.toLowerCase().startsWith('tr'));
+      this.trVoice = exact ?? partial ?? null;
+    } catch {
+      this.trVoice = null;
+    }
+  }
+
+  /**
+   * Speaks a Turkish ATC / tactical radio callout via Web Speech API with radio beep squelch.
+   */
+  speakAtc(text: string, priority = false): void {
+    const now = performance.now();
+    if (!priority && text === this.lastAtcText && now - this.lastAtcAt < 4500) return;
+    if (!priority && now - this.lastAtcAt < 1800) return;
+
+    this.lastAtcText = text;
+    this.lastAtcAt = now;
+    this.onAtcSubtitle?.(text);
+
+    if (this.muted) return;
+    this.playServo('radio_beep');
+
+    try {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+      if (!this.trVoice) this.pickTurkishVoice();
+      if (priority) {
+        window.speechSynthesis.cancel();
+      }
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = 'tr-TR';
+      if (this.trVoice) utter.voice = this.trVoice;
+      utter.rate = 1.06;
+      utter.pitch = 0.94;
+      utter.volume = 0.92;
+      window.speechSynthesis.speak(utter);
+    } catch {
+      // Subtitle still displays cleanly even if SpeechSynthesis is blocked
     }
   }
 
@@ -105,6 +156,13 @@ export class AudioEngine {
     this.muted = muted;
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.34, this.ctx.currentTime, 0.05);
+    }
+    if (muted) {
+      try {
+        window.speechSynthesis?.cancel();
+      } catch {
+        // ignore
+      }
     }
   }
 
@@ -146,16 +204,66 @@ export class AudioEngine {
     this.jetOsc.frequency.setTargetAtTime(freq, t, 0.1);
     this.jetOscGain.gain.setTargetAtTime((0.025 + params.throttle * 0.065) * muffle, t, 0.1);
 
-    const speedNoise = Math.min(1, params.airspeed / 160) * 0.12;
+    const speedNoise = Math.min(1, params.airspeed / 190) * 0.14;
     this.roarGain.gain.setTargetAtTime((0.04 + params.throttle * 0.24 + speedNoise) * muffle, t, 0.08);
     this.roarFilter.frequency.setTargetAtTime((240 + params.throttle * 980) * muffle, t, 0.1);
 
     this.abGain.gain.setTargetAtTime(params.afterburner ? 0.42 * muffle : 0, t, 0.08);
   }
 
-  playServo(kind: 'gear' | 'canopy' | 'ui' | 'crash' | 'checkpoint'): void {
+  playServo(
+    kind:
+      | 'gear'
+      | 'canopy'
+      | 'ui'
+      | 'crash'
+      | 'checkpoint'
+      | 'radio_beep'
+      | 'lock_beep'
+      | 'locked'
+      | 'missile'
+      | 'explosion',
+  ): void {
     if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
     const t = this.ctx.currentTime;
+
+    if (kind === 'missile' && this.noiseBuf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.setValueAtTime(1400, t);
+      filt.frequency.exponentialRampToValueAtTime(420, t + 1.1);
+      filt.Q.value = 0.7;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.45, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 1.25);
+      src.connect(filt);
+      filt.connect(gain);
+      gain.connect(this.masterGain);
+      src.start(t);
+      src.stop(t + 1.3);
+      return;
+    }
+
+    if (kind === 'explosion' && this.noiseBuf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'lowpass';
+      filt.frequency.setValueAtTime(480, t);
+      filt.frequency.exponentialRampToValueAtTime(55, t + 1.4);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.65, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 1.5);
+      src.connect(filt);
+      filt.connect(gain);
+      gain.connect(this.masterGain);
+      src.start(t);
+      src.stop(t + 1.55);
+      return;
+    }
+
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
 
@@ -189,6 +297,34 @@ export class AudioEngine {
       gain.connect(this.masterGain);
       osc.start(t);
       osc.stop(t + 0.32);
+    } else if (kind === 'radio_beep') {
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(1320, t);
+      gain.gain.setValueAtTime(0.04, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.06);
+    } else if (kind === 'lock_beep') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(980, t);
+      gain.gain.setValueAtTime(0.09, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.09);
+    } else if (kind === 'locked') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1480, t);
+      osc.frequency.setValueAtTime(1680, t + 0.09);
+      gain.gain.setValueAtTime(0.12, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.27);
     } else if (kind === 'crash') {
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(120, t);
@@ -213,6 +349,7 @@ export class AudioEngine {
 
   dispose(): void {
     try {
+      window.speechSynthesis?.cancel();
       this.ctx?.close();
     } catch {
       // ignore

@@ -22,6 +22,8 @@ const INITIAL_HUD: HudSnapshot = {
   nextWaypointBearing: 0,
   missionComplete: false,
   missionOutcome: 'none',
+  playerX: 0,
+  playerZ: -96,
   speedKnots: 0,
   speedKmh: 0,
   altitudeM: 19,
@@ -47,8 +49,23 @@ const INITIAL_HUD: HudSnapshot = {
   fuelPct: 100,
   rewindAvailable: 0,
   rewinding: false,
+  ammoMissiles: 12,
+  lockTargetId: null,
+  lockTargetName: '',
+  lockDistM: 0,
+  lockReady: false,
+  lockScreenX: 0,
+  lockScreenY: 0,
+  lockInView: false,
+  missileCamActive: false,
+  enemiesAlive: 0,
+  enemiesKilled: 0,
+  enemyKillGoal: 0,
+  mapEnemies: [],
+  mapMissiles: [],
+  atcSubtitle: '',
   nearbyPrompt: '',
-  carrierDistM: 78,
+  carrierDistM: 96,
   carrierBearingDeg: 0,
   fps: 60,
   graphicsPreset: 'auto',
@@ -61,6 +78,7 @@ export default function App() {
   const engineRef = useRef<GokvatanEngine | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [mapExpanded, setMapExpanded] = useState(false);
 
   useEffect(() => {
     const el = mountRef.current;
@@ -68,7 +86,17 @@ export default function App() {
     const autoStart = new URLSearchParams(window.location.search).get('autostart') === '1';
     const engine = new GokvatanEngine(el, (snap) => setHud(snap), autoStart);
     engineRef.current = engine;
+
+    const onTab = (e: KeyboardEvent) => {
+      if (e.code === 'Tab') {
+        e.preventDefault();
+        setMapExpanded((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onTab);
+
     return () => {
+      window.removeEventListener('keydown', onTab);
       engine.dispose();
       engineRef.current = null;
     };
@@ -82,7 +110,6 @@ export default function App() {
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#0b1220]">
-      {/* Dedicated WebGL Mount Container (never re-rendered by HUD state changes) */}
       <div
         ref={mountRef}
         data-testid="game-canvas-container"
@@ -103,6 +130,8 @@ export default function App() {
         <>
           <FlightHud
             hud={hud}
+            mapExpanded={mapExpanded}
+            onToggleMap={() => setMapExpanded((v) => !v)}
             onTogglePause={() => engineRef.current?.togglePause()}
             onToggleMute={() => engineRef.current?.toggleMute()}
             onRestart={() => engineRef.current?.restartMission()}
@@ -120,6 +149,8 @@ export default function App() {
             onToggleGear={() => engineRef.current?.toggleGear()}
             onToggleCanopy={() => engineRef.current?.toggleCanopy()}
             onToggleFlaps={() => engineRef.current?.toggleFlaps()}
+            onLockTarget={() => engineRef.current?.lockNextTarget()}
+            onFireMissile={() => engineRef.current?.fireMissile()}
             onSetThrottle={(v) => engineRef.current?.setThrottle(v)}
             onRewindHold={(a) => engineRef.current?.triggerRewind(a)}
             onTeleport={(l) => engineRef.current?.teleportTo(l)}
@@ -185,7 +216,7 @@ export default function App() {
                 ? `${hud.missionTitle} başarıyla tamamlandı.`
                 : hud.crashReason || 'Uçuş sırasında çarpışma meydana geldi.'}
             </p>
-            <div className="mt-5 grid grid-cols-3 gap-2 border-y border-white/10 py-3 hud-num">
+            <div className="mt-5 grid grid-cols-4 gap-2 border-y border-white/10 py-3 hud-num">
               <div>
                 <div className="text-[10px] text-slate-400 uppercase">Süre</div>
                 <div className="text-base font-semibold text-slate-100">{formatTime(hud.elapsedSec)}</div>
@@ -193,6 +224,10 @@ export default function App() {
               <div>
                 <div className="text-[10px] text-slate-400 uppercase">Hız</div>
                 <div className="text-base font-semibold text-slate-100">{hud.speedKnots} kt</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-slate-400 uppercase">İmha</div>
+                <div className="text-base font-semibold text-emerald-300">{hud.enemiesKilled}</div>
               </div>
               <div>
                 <div className="text-[10px] text-slate-400 uppercase">Yakıt</div>

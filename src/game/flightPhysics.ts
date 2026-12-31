@@ -26,31 +26,31 @@ export const AIRCRAFT_SPECS: Record<AircraftId, AircraftSpec> = {
   kaan: {
     name: 'TAI KAAN (TF-X)',
     mass: 19500,
-    maxThrust: 185000,
-    afterburnerThrust: 295000,
+    maxThrust: 235000,
+    afterburnerThrust: 385000,
     wingArea: 62,
     gearHeight: 2.35,
     bellyHeight: 1.05,
     stallSpeed: 42,
-    maxSpeed: 245,
-    pitchRateMax: 1.35,
-    rollRateMax: 2.25,
-    yawRateMax: 0.72,
+    maxSpeed: 315,
+    pitchRateMax: 1.48,
+    rollRateMax: 2.45,
+    yawRateMax: 0.82,
     takeoffSpeed: 46,
   },
   kizilelma: {
     name: 'BAYKAR KIZILELMA',
     mass: 7200,
-    maxThrust: 76000,
-    afterburnerThrust: 118000,
+    maxThrust: 108000,
+    afterburnerThrust: 168000,
     wingArea: 32,
     gearHeight: 1.85,
     bellyHeight: 0.85,
     stallSpeed: 34,
-    maxSpeed: 195,
-    pitchRateMax: 1.55,
-    rollRateMax: 2.65,
-    yawRateMax: 0.9,
+    maxSpeed: 260,
+    pitchRateMax: 1.65,
+    rollRateMax: 2.8,
+    yawRateMax: 0.96,
     takeoffSpeed: 38,
   },
 };
@@ -465,18 +465,18 @@ export function stepFlightPhysics(
   state.y += state.vy * dt;
   state.z += state.vz * dt;
 
-  // World soft boundary turn-back (keep within open world 2600m radius)
+  // World soft boundary turn-back (keep within expanded open world 6200m radius)
   const worldR = Math.hypot(state.x, state.z);
-  if (worldR > 2600) {
-    const pull = 2600 / worldR;
+  if (worldR > 6200) {
+    const pull = 6200 / worldR;
     state.x *= pull;
     state.z *= pull;
     state.yaw = wrapAngle(Math.atan2(-state.x, -state.z));
   }
 
   // Max ceiling
-  if (state.y > 1650) {
-    state.y = 1650;
+  if (state.y > 2400) {
+    state.y = 2400;
     if (state.vy > 0) state.vy = 0;
   }
 

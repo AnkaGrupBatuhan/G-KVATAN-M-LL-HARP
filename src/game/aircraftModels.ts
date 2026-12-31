@@ -160,7 +160,7 @@ function buildTaperedWing(
   });
 
   // Rotate so shape X stays X, shape Y becomes +Z, extrusion depth becomes Y
-  extrude.rotateX(-Math.PI / 2);
+  extrude.rotateX(Math.PI / 2);
   // Taper thickness toward wingtip and apply dihedral
   const pos = extrude.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
@@ -174,7 +174,7 @@ function buildTaperedWing(
     const zCenter = sweepZ * frac;
     const chordFrac = Math.min(1, Math.abs(pz - zCenter) / Math.max(0.1, localChord * 0.5));
     const airfoil = Math.max(0.28, 1 - Math.pow(chordFrac, 1.8) * 0.72);
-    pos.setY(i, (py - thicknessRoot * 0.5) * scaleY * airfoil + dihedralY * frac);
+    pos.setY(i, (py + thicknessRoot * 0.5) * scaleY * airfoil + dihedralY * frac);
   }
   pos.needsUpdate = true;
   extrude.computeVertexNormals();
@@ -470,25 +470,25 @@ export function buildKaanModel(textures: TextureLibrary, lowSpec = false): Aircr
   rightWing.castShadow = true;
   root.add(leftWing, rightWing);
 
-  // Wingtip low-viz missile/nav rails
-  const navGeo = new THREE.SphereGeometry(0.11, 8, 8);
+  // Wingtip low-viz missile/nav rails (flush at wingtips; +X port = red, -X starboard = green)
+  const navGeo = new THREE.SphereGeometry(0.065, 8, 8);
   const navRed = new THREE.Mesh(navGeo, new THREE.MeshBasicMaterial({ color: 0xff2b2b }));
-  navRed.position.set(-7.05, 0.08, -2.7);
+  navRed.position.set(6.98, 0.06, -2.75);
   const navGreen = new THREE.Mesh(navGeo, new THREE.MeshBasicMaterial({ color: 0x22ff66 }));
-  navGreen.position.set(7.05, 0.08, -2.7);
+  navGreen.position.set(-6.98, 0.06, -2.75);
   root.add(navRed, navGreen);
 
   // Animated trailing-edge ailerons/flaperons (flush along wing trailing edge!)
   const aileronLeft = new THREE.Group();
-  aileronLeft.position.set(2.55, 0.08, -2.55);
-  aileronLeft.rotation.y = -0.14;
-  aileronLeft.add(new THREE.Mesh(buildTaperedWing(1, 0.62, 0.42, 3.1, -0.58, 0.11, 0.05), darkRamMat));
+  aileronLeft.position.set(2.55, 0.08, -2.96);
+  aileronLeft.rotation.y = -0.07;
+  aileronLeft.add(new THREE.Mesh(buildTaperedWing(1, 0.62, 0.42, 3.1, -0.22, 0.11, 0.05), darkRamMat));
   root.add(aileronLeft);
 
   const aileronRight = new THREE.Group();
-  aileronRight.position.set(-2.55, 0.08, -2.55);
-  aileronRight.rotation.y = 0.14;
-  aileronRight.add(new THREE.Mesh(buildTaperedWing(-1, 0.62, 0.42, 3.1, -0.58, 0.11, 0.05), darkRamMat));
+  aileronRight.position.set(-2.55, 0.08, -2.96);
+  aileronRight.rotation.y = 0.07;
+  aileronRight.add(new THREE.Mesh(buildTaperedWing(-1, 0.62, 0.42, 3.1, -0.22, 0.11, 0.05), darkRamMat));
   root.add(aileronRight);
 
   // 4. All-moving Horizontal Stabilators (Elevator Left / Right)
@@ -770,12 +770,12 @@ export function buildKaanModel(textures: TextureLibrary, lowSpec = false): Aircr
   makeDoor(2.05, -0.68, -1.65, 0.72, 2.05, 1.6);
   makeDoor(-2.05, -0.68, -1.65, 0.72, 2.05, -1.6);
 
-  // Strobe anti-collision beacon on spine
+  // Strobe anti-collision beacon flush on dorsal spine
   const strobeTop = new THREE.Mesh(
-    new THREE.SphereGeometry(0.11, 8, 8),
+    new THREE.SphereGeometry(0.055, 8, 8),
     new THREE.MeshBasicMaterial({ color: 0xff3b3b }),
   );
-  strobeTop.position.set(0, 1.0, -0.8);
+  strobeTop.position.set(0, 0.88, -0.8);
   root.add(strobeTop);
 
   const updateVisuals: AircraftRig['updateVisuals'] = ({

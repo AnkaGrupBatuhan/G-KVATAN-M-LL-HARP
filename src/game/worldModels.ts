@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AIRBASE, CARRIER, CARRIER_GCS_POS, carrierDeckAt, terrainHeightAt } from './worldMath';
+import { AIRBASE, AIRPORTS, CARRIER, CARRIER_GCS_POS, carrierDeckAt, terrainHeightAt } from './worldMath';
 import type { TextureLibrary } from './textures';
 
 export interface CarrierRig {
@@ -55,9 +55,9 @@ export function buildTcgAnadolu(textures: TextureLibrary, lowSpec = false): Carr
     metalness: 0.85,
   });
 
-  // 1. Custom Lofted Curved Naval Hull (no box!) spanning z = -116 to +116
-  const stationsZ = [-116, -98, -72, -40, 0, 42, 74, 96, 116];
-  const ptsPerRing = 6; // bottom-left, chine-left, top-left, top-right, chine-right, bottom-right
+  // 1. Custom Lofted Curved Naval Hull (enlarged 280m x 42m) spanning z = -140 to +140
+  const stationsZ = [-140, -118, -88, -48, 0, 50, 88, 114, 140];
+  const ptsPerRing = 6;
   const hPos: number[] = [];
   const hUvs: number[] = [];
   const hIdx: number[] = [];
@@ -66,11 +66,11 @@ export function buildTcgAnadolu(textures: TextureLibrary, lowSpec = false): Carr
     const z = stationsZ[i];
     const deckQ = carrierDeckAt(0, z);
     const deckY = deckQ.onDeck ? deckQ.height : CARRIER.deckHeight;
-    const bowTaper = z > 72 ? 1 - 0.16 * Math.min(1, (z - 72) / 44) : 1;
-    const sternTaper = z < -98 ? 1 - 0.1 * Math.min(1, (-98 - z) / 18) : 1;
+    const bowTaper = z > 88 ? 1 - 0.14 * Math.min(1, (z - 88) / 52) : 1;
+    const sternTaper = z < -118 ? 1 - 0.08 * Math.min(1, (-118 - z) / 22) : 1;
     const topHalfW = CARRIER.halfWidth * bowTaper * sternTaper;
-    const waterlineHalfW = z > 70 ? topHalfW * (1 - (z - 70) / 76) : topHalfW * 0.91;
-    const keelHalfW = z > 85 ? waterlineHalfW * 0.35 : waterlineHalfW * 0.72;
+    const waterlineHalfW = z > 86 ? topHalfW * (1 - (z - 86) / 92) : topHalfW * 0.91;
+    const keelHalfW = z > 104 ? waterlineHalfW * 0.35 : waterlineHalfW * 0.72;
     const u = 1 - (z + CARRIER.halfLength) / CARRIER.length;
 
     const ring: Array<[number, number, number]> = [
@@ -107,15 +107,15 @@ export function buildTcgAnadolu(textures: TextureLibrary, lowSpec = false): Carr
 
   // Side hull painted panels with iconic bold "L 400" decals (starboard & port)
   for (const side of [-1, 1] as const) {
-    const sidePlane = new THREE.Mesh(new THREE.PlaneGeometry(188, 16.5), hullMat);
-    sidePlane.position.set(side * 15.25, 8.2, -10);
+    const sidePlane = new THREE.Mesh(new THREE.PlaneGeometry(224, 16.5), hullMat);
+    sidePlane.position.set(side * 20.1, 8.2, -12);
     sidePlane.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
     root.add(sidePlane);
   }
 
-  // Red lower anti-fouling transom/bow skirt accent
-  const bowRed = new THREE.Mesh(new THREE.BoxGeometry(16, 4.2, 16), redHullMat);
-  bowRed.position.set(0, -1.6, 102);
+  // Red lower anti-fouling bow skirt accent
+  const bowRed = new THREE.Mesh(new THREE.BoxGeometry(20, 4.2, 20), redHullMat);
+  bowRed.position.set(0, -1.6, 122);
   root.add(bowRed);
 
   // 2. Sculpted Flight Deck + Exact Curved 12° Ski-Jump Bow Ramp matching worldMath.ts!
@@ -127,9 +127,9 @@ export function buildTcgAnadolu(textures: TextureLibrary, lowSpec = false): Carr
     const v = i / deckSegsZ;
     const z = -CARRIER.halfLength + v * CARRIER.length;
     const q = carrierDeckAt(0, z);
-    const y = q.height + 0.02; // slight offset prevents Z-fighting with hull
-    const bowTaper = z > 72 ? 1 - 0.16 * Math.min(1, (z - 72) / 44) : 1;
-    const sternTaper = z < -98 ? 1 - 0.1 * Math.min(1, (-98 - z) / 18) : 1;
+    const y = q.height + 0.02;
+    const bowTaper = z > 88 ? 1 - 0.14 * Math.min(1, (z - 88) / 52) : 1;
+    const sternTaper = z < -118 ? 1 - 0.08 * Math.min(1, (-118 - z) / 22) : 1;
     const hw = CARRIER.halfWidth * bowTaper * sternTaper;
     deckPos.push(-hw, y, z);
     deckUvs.push(1, v);
@@ -150,9 +150,9 @@ export function buildTcgAnadolu(textures: TextureLibrary, lowSpec = false): Carr
   deckMesh.receiveShadow = true;
   root.add(deckMesh);
 
-  // 3. Starboard Two-Tower Stealth Island Superstructure (matches L400 photo accurately!)
+  // 3. Starboard Two-Tower Stealth Island Superstructure (flush starboard edge)
   const islandGroup = new THREE.Group();
-  islandGroup.position.set(11.9, CARRIER.deckHeight, -6);
+  islandGroup.position.set(16.2, CARRIER.deckHeight, -6);
 
   // Sculpted chamfered main lower island spine (no flat blank box!)
   const fwdBaseShape = new THREE.Shape();
@@ -266,20 +266,20 @@ export function buildTcgAnadolu(textures: TextureLibrary, lowSpec = false): Carr
 
   // Forward deck crane (matches L400 photo)
   const craneBase = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.15, 3.4, 10), navalGrayMat);
-  craneBase.position.set(11.6, CARRIER.deckHeight + 1.7, 50);
+  craneBase.position.set(15.6, CARRIER.deckHeight + 1.7, 58);
   const craneBoom = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.75, 11.5), navalGrayMat);
-  craneBoom.position.set(10.8, CARRIER.deckHeight + 4.9, 55.2);
+  craneBoom.position.set(14.8, CARRIER.deckHeight + 4.9, 63.2);
   craneBoom.rotation.x = -0.35;
   root.add(craneBase, craneBoom);
 
   // Small bow CIWS/sensor pedestal (port-side ski-jump lip)
   const bowSensor = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 1.1, 3.8, 8), navalGrayMat);
-  bowSensor.position.set(-10.5, CARRIER.deckHeight + 4.5, 102);
+  bowSensor.position.set(-14.2, CARRIER.deckHeight + 4.9, 122);
   const bowRadome = new THREE.Mesh(new THREE.SphereGeometry(0.65, 10, 8), whiteMat);
-  bowRadome.position.set(-10.5, CARRIER.deckHeight + 6.9, 102);
+  bowRadome.position.set(-14.2, CARRIER.deckHeight + 7.3, 122);
   root.add(bowSensor, bowRadome);
 
-  // 4. Parked deckside static aircraft silhouettes (Kızılelma/TB3 SİHA & naval helicopter!)
+  // 4. Parked deckside static aircraft silhouettes (starboard apron clear of wide landing lane)
   const sihaMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.48, metalness: 0.35 });
   const makeStaticDrone = (x: number, z: number, rotY: number) => {
     const g = new THREE.Group();
@@ -298,8 +298,8 @@ export function buildTcgAnadolu(textures: TextureLibrary, lowSpec = false): Carr
     g.rotation.y = rotY;
     root.add(g);
   };
-  makeStaticDrone(5.8, 44, -0.58);
-  makeStaticDrone(5.8, 60, -0.58);
+  makeStaticDrone(9.4, 52, -0.58);
+  makeStaticDrone(9.4, 70, -0.58);
 
   // Utility Naval Helicopter parked cleanly mid-forward clear of island, GCS container, and drones
   const heli = new THREE.Group();
@@ -336,52 +336,69 @@ export function buildTcgAnadolu(textures: TextureLibrary, lowSpec = false): Carr
   const rotor2 = rotor.clone();
   rotor2.rotation.y = 0.4 + Math.PI / 2;
   heli.add(hBody, hGlass, hTail, hTailFin, skidL, skidR, mast, rotor, rotor2);
-  heli.position.set(5.4, CARRIER.deckHeight + 1.18, 30);
+  heli.position.set(9.2, CARRIER.deckHeight + 1.18, 36);
   heli.rotation.y = -0.45;
   root.add(heli);
 
   // Compact deckside SİHA Remote Control Container (GCS) flush against starboard island base
   const gcsDeckBox = new THREE.Group();
   const gcsBody = new THREE.Mesh(
-    new THREE.BoxGeometry(3.4, 2.6, 5.4),
+    new THREE.BoxGeometry(3.6, 2.6, 5.6),
     new THREE.MeshStandardMaterial({ map: textures.containerWall, color: 0xffffff, roughness: 0.68 }),
   );
   gcsBody.position.y = 1.3;
-  const gcsRoof = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.16, 5.6), darkMetalMat);
+  const gcsRoof = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.16, 5.8), darkMetalMat);
   gcsRoof.position.y = 2.68;
   const gcsDoor = new THREE.Mesh(
     new THREE.PlaneGeometry(1.4, 1.7),
     new THREE.MeshBasicMaterial({ color: 0x0ea5e9 }),
   );
-  gcsDoor.position.set(-1.72, 1.28, 0.4);
+  gcsDoor.position.set(-1.82, 1.28, 0.4);
   gcsDoor.rotation.y = -Math.PI / 2;
   const gcsAnt = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 2.6, 6), whiteMat);
   gcsAnt.position.set(0.8, 3.9, -1.6);
   gcsDeckBox.add(gcsBody, gcsRoof, gcsDoor, gcsAnt);
-  gcsDeckBox.position.set(CARRIER_GCS_POS.x + 3.8, CARRIER.deckHeight, CARRIER_GCS_POS.z + 24);
+  gcsDeckBox.position.set(CARRIER_GCS_POS.x + 4.2, CARRIER.deckHeight, CARRIER_GCS_POS.z + 28);
   root.add(gcsDeckBox);
 
   // 5. Sleek low-profile flush naval LED deck edge & ski-jump lights
   const deckLights: THREE.MeshBasicMaterial[] = [];
-  const lightGeo = new THREE.BoxGeometry(0.28, 0.09, 0.72);
+  const lightGeo = new THREE.BoxGeometry(0.32, 0.1, 0.85);
   const amberMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
   const greenMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
   const redMat = new THREE.MeshBasicMaterial({ color: 0xf87171 });
   deckLights.push(amberMat, greenMat, redMat);
 
-  for (let z = -108; z <= 112; z += 14) {
+  for (let z = -132; z <= 134; z += 16) {
     const q = carrierDeckAt(0, z);
-    const l1 = new THREE.Mesh(lightGeo, z > 74 ? redMat : amberMat);
-    l1.position.set(-14.6, q.height + 0.07, z);
-    const l2 = new THREE.Mesh(lightGeo, z > 74 ? greenMat : amberMat);
-    l2.position.set(5.6, q.height + 0.07, z);
+    const l1 = new THREE.Mesh(lightGeo, z > 90 ? redMat : amberMat);
+    l1.position.set(-19.2, q.height + 0.07, z);
+    const l2 = new THREE.Mesh(lightGeo, z > 90 ? greenMat : amberMat);
+    l2.position.set(8.6, q.height + 0.07, z);
     root.add(l1, l2);
   }
 
-  // Optical Landing System (OLS) glow rack on port side for carrier landings
-  const ols = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.4, 0.5), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
-  ols.position.set(-14.5, CARRIER.deckHeight + 2.4, -36);
-  root.add(ols);
+  // Optical Landing System (OLS) dark frame rack with small indicator lens bar
+  const olsGroup = new THREE.Group();
+  olsGroup.position.set(-19.6, CARRIER.deckHeight, -42);
+  const olsPedestal = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18, 0.24, 1.5, 8),
+    darkMetalMat,
+  );
+  olsPedestal.position.y = 0.75;
+  const olsFrame = new THREE.Mesh(
+    new THREE.BoxGeometry(1.45, 0.9, 0.28),
+    darkMetalMat,
+  );
+  olsFrame.position.y = 1.65;
+  const olsBarL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.08), greenMat);
+  olsBarL.position.set(-0.36, 1.65, -0.15);
+  const olsBarR = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.08), greenMat);
+  olsBarR.position.set(0.36, 1.65, -0.15);
+  const olsMeatball = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), amberMat);
+  olsMeatball.position.set(0, 1.65, -0.15);
+  olsGroup.add(olsPedestal, olsFrame, olsBarL, olsBarR, olsMeatball);
+  root.add(olsGroup);
 
   const flagBasePos = (flagGeo.attributes.position as THREE.BufferAttribute).array.slice() as Float32Array;
 
@@ -412,19 +429,19 @@ export function buildTerrainAndAirbase(textures: TextureLibrary, lowSpec: boolea
   const group = new THREE.Group();
   group.name = 'TERRAIN_AIRBASE';
 
-  // 1. Multi-peak sculpted terrain mesh with vertex colors (sand, pine forest, cliff rock, snow caps)
-  const size = 4600;
-  const segs = lowSpec ? 58 : 96;
+  // 1. Expanded gentle Anatolian terrain mesh (13.5km x 13.5km) with reduced mountains
+  const size = 13500;
+  const segs = lowSpec ? 76 : 108;
   const geo = new THREE.PlaneGeometry(size, size, segs, segs);
   geo.rotateX(-Math.PI / 2);
 
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
-  const cSand = new THREE.Color('#b8a57e');
-  const cGrass = new THREE.Color('#3c5530');
-  const cForest = new THREE.Color('#253c24');
-  const cRock = new THREE.Color('#6a645a');
-  const cSnow = new THREE.Color('#cfd8e2');
+  const cSand = new THREE.Color('#c2ad83');
+  const cGrass = new THREE.Color('#425e33');
+  const cForest = new THREE.Color('#2a4526');
+  const cRock = new THREE.Color('#70695d');
+  const cSnow = new THREE.Color('#d4dce5');
   const tmp = new THREE.Color();
 
   for (let i = 0; i < pos.count; i++) {
@@ -433,11 +450,11 @@ export function buildTerrainAndAirbase(textures: TextureLibrary, lowSpec: boolea
     const h = terrainHeightAt(x, z);
     pos.setY(i, h);
 
-    if (h < 5) tmp.copy(cSand);
-    else if (h < 42) tmp.copy(cGrass).lerp(cForest, (h - 5) / 37);
-    else if (h < 155) tmp.copy(cForest).lerp(cRock, (h - 42) / 113);
-    else if (h < 250) tmp.copy(cRock).lerp(cRock.clone().multiplyScalar(1.18), (h - 155) / 95);
-    else tmp.copy(cRock).lerp(cSnow, Math.min(1, (h - 250) / 90));
+    if (h < 6) tmp.copy(cSand);
+    else if (h < 38) tmp.copy(cGrass).lerp(cForest, (h - 6) / 32);
+    else if (h < 105) tmp.copy(cForest).lerp(cRock, (h - 38) / 67);
+    else if (h < 165) tmp.copy(cRock).lerp(cSnow, Math.min(1, (h - 105) / 80));
+    else tmp.copy(cSnow);
 
     colors[i * 3] = tmp.r;
     colors[i * 3 + 1] = tmp.g;
@@ -455,65 +472,74 @@ export function buildTerrainAndAirbase(textures: TextureLibrary, lowSpec: boolea
   terrainMesh.receiveShadow = true;
   group.add(terrainMesh);
 
-  // 2. Paved Coastal Airbase Apron & Runway (matches KAAN tarmac photo with yellow taxi lines!)
-  const apron = new THREE.Mesh(
-    new THREE.PlaneGeometry(AIRBASE.apronMaxX - AIRBASE.apronMinX, AIRBASE.apronMaxZ - AIRBASE.apronMinZ),
-    new THREE.MeshStandardMaterial({ color: 0x3b4248, roughness: 0.9, metalness: 0.05 }),
-  );
-  apron.rotation.x = -Math.PI / 2;
-  apron.position.set(
-    (AIRBASE.apronMinX + AIRBASE.apronMaxX) / 2,
-    AIRBASE.elevation + 0.06,
-    (AIRBASE.apronMinZ + AIRBASE.apronMaxZ) / 2,
-  );
-  group.add(apron);
-
-  const runway = new THREE.Mesh(
-    new THREE.PlaneGeometry(AIRBASE.runwayWidth, AIRBASE.runwayLength),
-    new THREE.MeshStandardMaterial({ map: textures.runwayAsphalt, color: 0xffffff, roughness: 0.85 }),
-  );
-  runway.rotation.x = -Math.PI / 2;
-  runway.position.set(AIRBASE.x, AIRBASE.elevation + 0.12, AIRBASE.z);
-  runway.receiveShadow = true;
-  group.add(runway);
-
-  // Airbase Hangar & Control Tower
+  // 2. Build all 4 Paved Regional Airports & Airbases across the expanded map!
+  const apronMat = new THREE.MeshStandardMaterial({ color: 0x3b4248, roughness: 0.9, metalness: 0.05 });
+  const runwayMat = new THREE.MeshStandardMaterial({ map: textures.runwayAsphalt, color: 0xffffff, roughness: 0.85 });
   const hangarMat = new THREE.MeshStandardMaterial({ color: 0x5c646d, roughness: 0.72, metalness: 0.25 });
-  const hangarRoof = new THREE.Mesh(
-    new THREE.CylinderGeometry(18, 18, 42, 14, 1, false, 0, Math.PI),
-    hangarMat,
-  );
-  hangarRoof.rotation.z = Math.PI / 2;
-  hangarRoof.rotation.y = Math.PI / 2;
-  hangarRoof.position.set(820, AIRBASE.elevation, -108);
-  group.add(hangarRoof);
+  const towerShaftMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.7 });
+  const towerCabMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.18, metalness: 0.75 });
+  const beaconMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
 
-  // Airbase Control Tower
-  const towerShaft = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 4.6, 28, 8), new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.7 }));
-  towerShaft.position.set(812, AIRBASE.elevation + 14, 34);
-  const towerCab = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 4.2, 5.5, 8), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.18, metalness: 0.75 }));
-  towerCab.position.set(812, AIRBASE.elevation + 29, 34);
-  const towerCap = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 6.2, 1.1, 8), hangarMat);
-  towerCap.position.set(812, AIRBASE.elevation + 32, 34);
-  group.add(towerShaft, towerCab, towerCap);
+  for (const ap of AIRPORTS) {
+    const apron = new THREE.Mesh(
+      new THREE.PlaneGeometry(ap.apronMaxX - ap.apronMinX, ap.apronMaxZ - ap.apronMinZ),
+      apronMat,
+    );
+    apron.rotation.x = -Math.PI / 2;
+    apron.position.set((ap.apronMinX + ap.apronMaxX) / 2, ap.elevation + 0.08, (ap.apronMinZ + ap.apronMaxZ) / 2);
+    group.add(apron);
 
-  // 3. Instanced Pine Trees scattered naturally along mountain slopes (outside airbase apron!)
+    const runway = new THREE.Mesh(new THREE.PlaneGeometry(ap.runwayWidth, ap.runwayLength), runwayMat);
+    runway.rotation.x = -Math.PI / 2;
+    runway.position.set(ap.x, ap.elevation + 0.14, ap.z);
+    runway.receiveShadow = true;
+    group.add(runway);
+
+    // Hangar beside runway
+    const hangarRoof = new THREE.Mesh(new THREE.CylinderGeometry(18, 18, 44, 12, 1, false, 0, Math.PI), hangarMat);
+    hangarRoof.rotation.z = Math.PI / 2;
+    hangarRoof.rotation.y = Math.PI / 2;
+    hangarRoof.position.set(ap.apronMinX + 26, ap.elevation, ap.z - 90);
+    group.add(hangarRoof);
+
+    // ATC Control Tower + rooftop beacon light
+    const tx = ap.apronMinX + 22;
+    const tz = ap.z + 95;
+    const towerShaft = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 4.6, 28, 8), towerShaftMat);
+    towerShaft.position.set(tx, ap.elevation + 14, tz);
+    const towerCab = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 4.2, 5.5, 8), towerCabMat);
+    towerCab.position.set(tx, ap.elevation + 29, tz);
+    const towerCap = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 6.2, 1.1, 8), hangarMat);
+    towerCap.position.set(tx, ap.elevation + 32, tz);
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(1.1, 8, 8), beaconMat);
+    beacon.position.set(tx, ap.elevation + 34.2, tz);
+    group.add(towerShaft, towerCab, towerCap, beacon);
+  }
+
+  // 3. Instanced Pine Trees scattered naturally around airports & gentle hills
   const treeCount = lowSpec ? 180 : 320;
-  const coneGeo = new THREE.ConeGeometry(4.2, 16, 6);
-  coneGeo.translate(0, 8, 0);
+  const coneGeo = new THREE.ConeGeometry(4.6, 17, 6);
+  coneGeo.translate(0, 8.5, 0);
   const treeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 });
   const trees = new THREE.InstancedMesh(coneGeo, treeMat, treeCount);
   const dummy = new THREE.Object3D();
   const cTree = new THREE.Color();
 
   let placed = 0;
-  for (let i = 0; i < 1600 && placed < treeCount; i++) {
-    const tx = 650 + ((i * 197) % 1300);
-    const tz = -1100 + ((i * 353) % 2200);
-    if (tx > AIRBASE.apronMinX - 30 && tx < AIRBASE.apronMaxX + 35 && tz > AIRBASE.apronMinZ - 35 && tz < AIRBASE.apronMaxZ + 35) continue;
+  for (let i = 0; i < 2400 && placed < treeCount; i++) {
+    const tx = -3600 + ((i * 571) % 7800);
+    const tz = -3800 + ((i * 829) % 7200);
+    let insideAp = false;
+    for (const ap of AIRPORTS) {
+      if (tx > ap.apronMinX - 45 && tx < ap.apronMaxX + 45 && tz > ap.apronMinZ - 45 && tz < ap.apronMaxZ + 45) {
+        insideAp = true;
+        break;
+      }
+    }
+    if (insideAp) continue;
     const th = terrainHeightAt(tx, tz);
-    if (th < 10 || th > 130) continue;
-    const sc = 0.7 + ((i * 29) % 10) * 0.09;
+    if (th < 10 || th > 95) continue;
+    const sc = 0.72 + ((i * 29) % 10) * 0.1;
     dummy.position.set(tx, th - 0.5, tz);
     dummy.scale.set(sc, sc * (0.9 + (i % 4) * 0.12), sc);
     dummy.rotation.y = (i * 1.1) % (Math.PI * 2);

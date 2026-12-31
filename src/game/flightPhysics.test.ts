@@ -2,18 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AIRBASE,
+  AIRPORTS,
   CARRIER,
   carrierDeckAt,
   isOnAirbaseRunway,
   terrainHeightAt,
 } from './worldMath';
 import {
+  AIRCRAFT_SPECS,
   RewindBuffer,
   createInitialFlightState,
   stepFlightPhysics,
 } from './flightPhysics';
 
 test('TCG Anadolu flight deck height and 12-degree ski-jump ramp slope', () => {
+  assert.ok(CARRIER.length >= 260 && CARRIER.deckWidth >= 40);
   const mid = carrierDeckAt(CARRIER.runwayX, 0);
   assert.equal(mid.onDeck, true);
   assert.equal(mid.onIsland, false);
@@ -22,8 +25,8 @@ test('TCG Anadolu flight deck height and 12-degree ski-jump ramp slope', () => {
 
   const rampTip = carrierDeckAt(CARRIER.runwayX, CARRIER.skiJumpEndZ - 0.5);
   assert.equal(rampTip.onDeck, true);
-  assert.ok(rampTip.height > CARRIER.deckHeight + 4.8);
-  assert.ok(rampTip.slopePitch > 0.15);
+  assert.ok(rampTip.height > CARRIER.deckHeight + 5.5);
+  assert.ok(rampTip.slopePitch > 0.18);
 
   const island = carrierDeckAt(CARRIER.islandX, 0);
   assert.equal(island.onIsland, true);
@@ -32,12 +35,23 @@ test('TCG Anadolu flight deck height and 12-degree ski-jump ramp slope', () => {
   assert.equal(ocean.onDeck, false);
 });
 
-test('Coastal airbase runway is flat and carrier bay is open sea', () => {
+test('Expanded world has open sea around TCG Anadolu, 4 flat airports, and gentler hills', () => {
   assert.ok(terrainHeightAt(0, 0) < -10);
+  assert.ok(terrainHeightAt(1000, 0) < -10);
   assert.ok(isOnAirbaseRunway(AIRBASE.x, AIRBASE.z));
-  assert.equal(Math.round(terrainHeightAt(AIRBASE.x, AIRBASE.z)), AIRBASE.elevation);
-  // Mountainous terrain rises behind the airbase
-  assert.ok(terrainHeightAt(1350, 0) > 65);
+  assert.equal(AIRPORTS.length, 4);
+  for (const ap of AIRPORTS) {
+    assert.ok(isOnAirbaseRunway(ap.x, ap.z), `Expected runway surface at ${ap.id}`);
+    assert.equal(
+      Math.round(terrainHeightAt(ap.x, ap.z)),
+      ap.elevation,
+      `Expected flat plateau elevation at ${ap.id}`,
+    );
+  }
+  // Distant gentle eastern hills rise modestly behind the main airbase
+  assert.ok(terrainHeightAt(3800, 0) > 40);
+  assert.ok(AIRCRAFT_SPECS.kaan.maxSpeed >= 300);
+  assert.ok(AIRCRAFT_SPECS.kizilelma.maxSpeed >= 250);
 });
 
 test('KAAN survives idle on deck and launches cleanly off ski-jump with afterburner', () => {
