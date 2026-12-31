@@ -137,7 +137,7 @@ export function TacticalMap({ hud, expanded, onToggleExpand }: TacticalMapProps)
       ctx.fill();
     }
 
-    // Hostile enemy fighters (crimson triangles + lock ring)
+    // Hostile targets: air (crimson triangle), sea (cyan-red square), ground radar (amber diamond)
     for (const e of hud.mapEnemies) {
       const ep = toPx(e.x, e.z);
       ctx.save();
@@ -149,14 +149,29 @@ export function TacticalMap({ hud, expanded, onToggleExpand }: TacticalMapProps)
         ctx.arc(0, 0, expanded ? 9 : 6, 0, Math.PI * 2);
         ctx.stroke();
       }
-      ctx.rotate(Math.atan2(Math.sin(e.yaw), -Math.cos(e.yaw)));
-      ctx.fillStyle = '#ef4444';
-      ctx.beginPath();
-      ctx.moveTo(0, -4.5);
-      ctx.lineTo(3.5, 3.5);
-      ctx.lineTo(-3.5, 3.5);
-      ctx.closePath();
-      ctx.fill();
+      if (e.kind === 'sea') {
+        ctx.fillStyle = '#0ea5e9';
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 1.4;
+        ctx.fillRect(-3.5, -3.5, 7, 7);
+        ctx.strokeRect(-3.5, -3.5, 7, 7);
+      } else if (e.kind === 'ground') {
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = '#f59e0b';
+        ctx.strokeStyle = '#fef3c7';
+        ctx.lineWidth = 1;
+        ctx.fillRect(-3.5, -3.5, 7, 7);
+        ctx.strokeRect(-3.5, -3.5, 7, 7);
+      } else {
+        ctx.rotate(Math.atan2(Math.sin(e.yaw), -Math.cos(e.yaw)));
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.moveTo(0, -4.5);
+        ctx.lineTo(3.5, 3.5);
+        ctx.lineTo(-3.5, 3.5);
+        ctx.closePath();
+        ctx.fill();
+      }
       ctx.restore();
     }
 

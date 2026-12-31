@@ -213,56 +213,63 @@ export function isOnHighway(x: number, z: number): boolean {
  * - Cleanly flattens the single huge airport plateau AND grades the entire highway corridor!
  */
 export function terrainHeightAt(x: number, z: number): number {
+  // Smoothly blend outer world into deep open seabed so night horizons never show a bright rim
+  const distOrigin = Math.hypot(x, z);
+  const worldFade = 1 - smoothstep(5400, 6500, distOrigin);
+
   // Open sea around TCG Anadolu (middle of the sea!)
   const distCarrier = Math.hypot(x - CARRIER.x, z - CARRIER.z);
-  const seaClearance = smoothstep(1180, 1560, distCarrier);
+  const seaClearance = smoothstep(1180, 1580, distCarrier);
 
-  // Main Eastern Anatolian coast with organic bays (hosts the single huge airport & highway ring)
-  const coastWarp = Math.sin(z * 0.00115) * 260 + Math.cos(z * 0.00052 + 0.9) * 180;
+  // Main Eastern Anatolian coast with organic sweeping bays (hosts the single huge airport & highway ring)
+  const coastWarp = Math.sin(z * 0.00105) * 260 + Math.cos(z * 0.00048 + 0.9) * 180;
   const eastMask =
-    smoothstep(1440 + coastWarp, 1880 + coastWarp, x) *
-    smoothstep(6100, 4100, Math.hypot(x - 3250, z * 0.72));
+    smoothstep(1420 + coastWarp, 1920 + coastWarp, x) *
+    smoothstep(6100, 4150, Math.hypot(x - 3250, z * 0.72));
 
-  // Scenic mountainous northern & southern coastal peninsulas framing the sea (no extra airports!)
-  const northDist = Math.hypot((x - 520) * 0.7, (z + 3250) * 0.92);
-  const northRidgeLand = smoothstep(1850, 760, northDist);
+  // Scenic sculpted mountain islands & northern peninsula framing the bay
+  const northDist = Math.hypot((x - 520) * 0.7, (z + 3250) * 0.9);
+  const northRidgeLand = smoothstep(1950, 740, northDist);
 
   const swDist = Math.hypot((x + 2850) * 0.85, (z - 1950) * 0.85);
-  const swMountainIsle = smoothstep(1680, 720, swDist);
+  const swMountainIsle = smoothstep(1780, 700, swDist);
 
   const nwDist = Math.hypot((x + 2650) * 0.9, (z + 2050) * 0.9);
-  const nwMountainIsle = smoothstep(1550, 680, nwDist);
+  const nwMountainIsle = smoothstep(1680, 660, nwDist);
 
-  const landMask = Math.max(eastMask, northRidgeLand * 0.96, swMountainIsle * 0.94, nwMountainIsle * 0.9) * seaClearance;
+  const landMask =
+    Math.max(eastMask, northRidgeLand * 0.98, swMountainIsle * 0.96, nwMountainIsle * 0.92) *
+    seaClearance *
+    worldFade;
 
-  // Balanced dramatic ridges & rolling Anatolian hills (neither flat nor overwhelming!)
-  const n1 = fbm(x * 0.00085 + 3.1, z * 0.00085 - 1.7);
-  const n2 = fbm(x * 0.0022 - 4.3, z * 0.0022 + 2.4);
-  const ridge = 1 - Math.abs(n1 * 2 - 1);
-  const baseHills = Math.pow(ridge, 1.65) * 185 + n2 * 52;
+  // Sculpted natural Anatolian ridges (smooth foothills rising into dramatic faceted peaks)
+  const n1 = fbm(x * 0.00072 + 3.1, z * 0.00072 - 1.7);
+  const n2 = fbm(x * 0.0018 - 4.3, z * 0.0018 + 2.4);
+  const n3 = fbm(x * 0.0034 + 1.2, z * 0.0034 - 5.1);
+  const ridge = Math.pow(1 - Math.abs(n1 * 2 - 1), 1.45);
+  const baseHills = ridge * 175 + n2 * 48 + n3 * 18;
 
-  // Prominent background mountain spine east of the airport (keeps runway approach clear!)
-  const eastMountains = smoothstep(2850, 3950, x) * smoothstep(4200, 900, Math.abs(z));
-  const peakFactor = Math.pow(Math.max(0, fbm(x * 0.0012 + 7.2, z * 0.0012 - 2.3)), 1.25);
+  // Prominent mountain spine east of the airport (keeps runway approach open & clear)
+  const eastMountains = smoothstep(2850, 3950, x) * smoothstep(4200, 950, Math.abs(z)) * worldFade;
+  const peakFactor = Math.pow(Math.max(0, fbm(x * 0.0011 + 7.2, z * 0.0011 - 2.3)), 1.15);
 
-  // Scenic peaks on the offshore islands & northern peninsula
-  const northPeaks = northRidgeLand * (65 + Math.pow(ridge, 1.4) * 135);
-  const swPeaks = swMountainIsle * (55 + Math.pow(ridge, 1.4) * 125);
-  const nwPeaks = nwMountainIsle * (50 + Math.pow(ridge, 1.4) * 115);
+  const northPeaks = northRidgeLand * (60 + ridge * 145);
+  const swPeaks = swMountainIsle * (50 + ridge * 135);
+  const nwPeaks = nwMountainIsle * (45 + ridge * 125);
 
   let rawHeight =
-    -24 +
-    landMask * (22 + baseHills * 0.62) +
-    eastMountains * (105 + peakFactor * 165) * seaClearance +
-    Math.max(northPeaks, swPeaks, nwPeaks) * seaClearance * 0.55;
+    -32 +
+    landMask * (34 + baseHills * 0.68) +
+    eastMountains * (95 + peakFactor * 185) * seaClearance +
+    Math.max(northPeaks, swPeaks, nwPeaks) * seaClearance * worldFade * 0.52;
 
   // Flatten the single huge airport plateau generously so nothing is ever buried or floating!
   const ap = AIRPORTS[0];
   const dx = Math.max(0, Math.max(ap.apronMinX - x, x - ap.apronMaxX));
   const dz = Math.max(0, Math.max(ap.apronMinZ - z, z - ap.apronMaxZ));
   const apDist = Math.hypot(dx, dz);
-  if (apDist < 260) {
-    const flatten = 1 - smoothstep(0, 260, apDist);
+  if (apDist < 280) {
+    const flatten = 1 - smoothstep(0, 280, apDist);
     rawHeight = rawHeight * (1 - flatten) + ap.elevation * flatten;
   }
 
@@ -272,8 +279,8 @@ export function terrainHeightAt(x: number, z: number): number {
     const d = distToPolyline(x, z, HIGHWAYS[i].points);
     if (d < hwMinDist) hwMinDist = d;
   }
-  if (hwMinDist < 72) {
-    const f = 1 - smoothstep(14, 72, hwMinDist);
+  if (hwMinDist < 84) {
+    const f = 1 - smoothstep(18, 84, hwMinDist);
     rawHeight = rawHeight * (1 - f) + 20.0 * f;
   }
 

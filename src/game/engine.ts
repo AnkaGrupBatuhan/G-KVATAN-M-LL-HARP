@@ -19,6 +19,7 @@ import { createOceanSystem, createSkySystem } from './oceanAndSky';
 import { createTextureLibrary } from './textures';
 import {
   MISSIONS,
+  WEAPON_SPECS,
   type AircraftId,
   type CameraMode,
   type ControlEntity,
@@ -29,6 +30,8 @@ import {
   type MissionDef,
   type MissionId,
   type TimeOfDayMode,
+  type UserSettings,
+  type WeaponId,
   type WeatherMode,
 } from './types';
 import {
@@ -38,12 +41,17 @@ import {
   CARRIER_GCS_POS,
   findAirportAt,
   sampleSurfaceAt,
+  terrainHeightAt,
 } from './worldMath';
 import {
   buildContainerComplex,
+  buildEscortFrigate,
   buildMotorcycleModel,
+  buildPatrolHelo,
   buildPilotModel,
+  buildRadarTarget,
   buildTacticalVehicle,
+  buildTargetBoat,
   buildTcgAnadolu,
   buildTerrainAndAirbase,
 } from './worldModels';
@@ -59,8 +67,9 @@ const _eulerA = new THREE.Euler(0, 0, 0, 'YXZ');
 interface EnemyJet {
   id: number;
   name: string;
+  kind: 'air' | 'sea' | 'ground';
   mesh: THREE.Group;
-  flame: THREE.Mesh;
+  flame: THREE.Mesh | null;
   x: number;
   y: number;
   z: number;
@@ -148,12 +157,19 @@ export class GokvatanEngine {
   private puffIdx = 0;
   private dummyObj = new THREE.Object3D();
 
-  // Combat, Enemies, Missiles & Explosions
+  // Living world escort ships, patrolling helicopter & AI wingman
+  private escortFrigate!: THREE.Group;
+  private patrolHelo!: ReturnType<typeof buildPatrolHelo>;
+
+  // Combat, Enemies, Missiles, Weapons, Flares & Explosions
   private enemies: EnemyJet[] = [];
   private missiles: ActiveMissile[] = [];
   private explosions: ExplosionFx[] = [];
   private nextMissileId = 1;
+  private activeWeapon: WeaponId = 'gokdogan';
   private ammoMissiles = 12;
+  private flaresCount = 30;
+  private flareCooldown = 0;
   private missileCooldown = 0;
   private lockTargetId: number | null = null;
   private lockTimer = 0;
@@ -162,11 +178,25 @@ export class GokvatanEngine {
   private missileCamId: number | null = null;
   private missileCamTimer = 0;
   private enemiesKilled = 0;
+  private lastLandingVsMs = 0;
+  private prevAfterburner = false;
+  private pullUpTimer = 0;
+  private refueling = false;
 
-  // ATC subtitles & flight state edge trackers
+  // ATC subtitles, transient feedback toasts & settings
   private atcSubtitle = '';
   private atcTimer = 0;
+  private actionToast = '';
+  private toastTimer = 0;
   private prevOnGround = true;
+  private settings: UserSettings = {
+    mouseSensitivity: 1.0,
+    invertY: false,
+    engineVol: 0.9,
+    sfxVol: 0.9,
+    radioVol: 1.0,
+    fpsCap: 0,
+  };
 
   // Simulation state (persistent per-aircraft parked states!)
   private phase: GamePhase = 'title';
@@ -338,6 +368,14 @@ export class GokvatanEngine {
     this.carrier = buildTcgAnadolu(this.textures, lowSpec);
     this.scene.add(this.carrier.root);
 
+    this.escortFrigate = buildEscortFrigate();
+    this.escortFrigate.position.set(-280, 0, 120);
+    this.scene.add(this.escortFrigate);
+
+    this.patrolHelo = buildPatrolHelo();
+    this.patrolHelo.root.position.set(160, 52, -90);
+    this.scene.add(this.patrolHelo.root);
+
     const terrain = buildTerrainAndAirbase(this.textures, lowSpec);
     this.scene.add(terrain);
 
@@ -445,6 +483,7 @@ export class GokvatanEngine {
       this.enemies.push({
         id: i + 1,
         name: sp.name,
+        kind: 'air',
         mesh: built.root,
         flame: built.flame,
         x,
@@ -460,6 +499,75 @@ export class GokvatanEngine {
         orbitAng: sp.ang,
         orbitDir: sp.dir,
         alt: sp.alt,
+        alive: true,
+        respawnTimer: 0,
+      });
+    });
+
+    // Surface Sea Target Patrol Boats (for SOM / MAM-L / Tolun!)
+    const seaTargets = [
+      { name: 'BOT-1', cx: -780, cz: 720, r: 220, ang: 0.5 },
+      { name: 'BOT-2', cx: 880, cz: -780, r: 240, ang: 2.1 },
+    ];
+    seaTargets.forEach((st, idx) => {
+      const boat = buildTargetBoat();
+      const x = st.cx + Math.cos(st.ang) * st.r;
+      const z = st.cz + Math.sin(st.ang) * st.r;
+      boat.position.set(x, 0, z);
+      this.scene.add(boat);
+      this.enemies.push({
+        id: 101 + idx,
+        name: st.name,
+        kind: 'sea',
+        mesh: boat,
+        flame: null,
+        x,
+        y: 2,
+        z,
+        yaw: 0,
+        pitch: 0,
+        roll: 0,
+        speed: 16,
+        centerX: st.cx,
+        centerZ: st.cz,
+        orbitR: st.r,
+        orbitAng: st.ang,
+        orbitDir: idx % 2 === 0 ? 1 : -1,
+        alt: 0,
+        alive: true,
+        respawnTimer: 0,
+      });
+    });
+
+    // Coastal Exercise Radar Target Sites
+    const groundTargets = [
+      { name: 'RADAR-1', x: 2560, z: -1220 },
+      { name: 'RADAR-2', x: 2620, z: 1220 },
+    ];
+    groundTargets.forEach((gt, idx) => {
+      const site = buildRadarTarget();
+      const h = Math.max(8, terrainHeightAt(gt.x, gt.z));
+      site.position.set(gt.x, h - 0.5, gt.z);
+      this.scene.add(site);
+      this.enemies.push({
+        id: 201 + idx,
+        name: gt.name,
+        kind: 'ground',
+        mesh: site,
+        flame: null,
+        x: gt.x,
+        y: h + 6,
+        z: gt.z,
+        yaw: 0,
+        pitch: 0,
+        roll: 0,
+        speed: 0,
+        centerX: gt.x,
+        centerZ: gt.z,
+        orbitR: 0,
+        orbitAng: 0,
+        orbitDir: 1,
+        alt: h + 6,
         alive: true,
         respawnTimer: 0,
       });
@@ -588,8 +696,14 @@ export class GokvatanEngine {
     if (def.startAirborne) {
       this.aircraftStates[def.aircraft] = createAirborneFlightState(def.aircraft, 450, 380, -320, 0.35, 145);
     }
+    if (typeof def.initialFuel === 'number') {
+      this.aircraftStates[def.aircraft].fuel = def.initialFuel;
+    }
 
     this.activeAircraftId = def.aircraft;
+    this.activeWeapon = def.aircraft === 'kaan' ? 'gokdogan' : 'maml';
+    this.flaresCount = 30;
+    this.lastLandingVsMs = 0;
     this.pilotPos.set(AIRBASE.containerInsidePos.x, AIRBASE.containerInsidePos.y, AIRBASE.containerInsidePos.z);
     this.pilotYaw = -Math.PI * 0.5;
     this.vehiclePos.set(AIRBASE.vehicleSpawn.x, AIRBASE.vehicleSpawn.y, AIRBASE.vehicleSpawn.z);
@@ -623,14 +737,71 @@ export class GokvatanEngine {
     this.prevOnGround = this.flight.onGround;
     this.rebuildWaypoints();
     this.syncAircraftPlacement();
+    this.snapCameraImmediate();
     this.audio.playServo('ui');
     this.emitHud();
+  }
+
+  private showToast(msg: string): void {
+    this.actionToast = msg;
+    this.toastTimer = 2.6;
+  }
+
+  private snapCameraImmediate(): void {
+    if (this.entity === 'pilot') {
+      const dx = this.pilotPos.x - AIRBASE.containerPos.x;
+      const dz = this.pilotPos.z - AIRBASE.containerPos.z;
+      if (Math.abs(dx) < 6.4 && Math.abs(dz) < 8.2) {
+        this.camera.position.set(this.pilotPos.x, this.pilotPos.y + 1.85, this.pilotPos.z);
+        this.camera.lookAt(AIRBASE.containerPos.x - 4.8, AIRBASE.containerPos.y + 1.55, AIRBASE.containerPos.z - 0.8);
+      } else {
+        this.camera.position.set(
+          this.pilotPos.x - Math.sin(this.pilotYaw) * 6.5,
+          this.pilotPos.y + 3.2,
+          this.pilotPos.z - Math.cos(this.pilotYaw) * 6.5,
+        );
+        this.camera.lookAt(
+          this.pilotPos.x + Math.sin(this.pilotYaw) * 6,
+          this.pilotPos.y + 1.5,
+          this.pilotPos.z + Math.cos(this.pilotYaw) * 6,
+        );
+      }
+      return;
+    }
+    if (this.entity === 'vehicle') {
+      this.camera.position.set(
+        this.vehiclePos.x - Math.sin(this.vehicleYaw) * 11,
+        this.vehiclePos.y + 4.8,
+        this.vehiclePos.z - Math.cos(this.vehicleYaw) * 11,
+      );
+      this.camera.lookAt(this.vehiclePos.x, this.vehiclePos.y + 1.6, this.vehiclePos.z);
+      return;
+    }
+    if (this.entity === 'motor') {
+      this.camera.position.set(
+        this.motorPos.x - Math.sin(this.motorYaw) * 7.2,
+        this.motorPos.y + 2.8,
+        this.motorPos.z - Math.cos(this.motorYaw) * 7.2,
+      );
+      this.camera.lookAt(this.motorPos.x, this.motorPos.y + 1.0, this.motorPos.z);
+      return;
+    }
+    const b = computeAircraftBasis(this.flight.yaw, this.flight.pitch, this.flight.roll);
+    const chaseDist = this.flight.aircraftId === 'kaan' ? 23 : 19;
+    const chaseHeight = this.flight.aircraftId === 'kaan' ? 6.4 : 5.2;
+    this.camera.position.set(
+      this.flight.x - b.fx * chaseDist + b.ux * chaseHeight,
+      Math.max(3, this.flight.y - b.fy * chaseDist + b.uy * chaseHeight),
+      this.flight.z - b.fz * chaseDist + b.uz * chaseHeight,
+    );
+    this.camera.lookAt(this.flight.x + b.fx * 18, this.flight.y + b.fy * 18 + 1.2, this.flight.z + b.fz * 18);
   }
 
   restartMission(): void {
     this.selectMission(this.mission.id);
     this.phase = 'playing';
     document.body.dataset.state = 'playing';
+    this.snapCameraImmediate();
     this.audio.playAtcClip('takeoff', true);
     this.emitHud();
   }
@@ -722,15 +893,54 @@ export class GokvatanEngine {
     this.emitHud();
   }
 
+  updateSettings(partial: Partial<UserSettings>): void {
+    this.settings = { ...this.settings, ...partial };
+    this.audio.setMixVolumes(this.settings.engineVol, this.settings.sfxVol, this.settings.radioVol);
+    this.emitHud();
+  }
+
+  switchWeapon(): void {
+    this.audio.unlock();
+    const list: WeaponId[] =
+      this.activeAircraftId === 'kaan' ? ['gokdogan', 'bozdogan', 'som'] : ['maml', 'tolun'];
+    const cur = list.indexOf(this.activeWeapon);
+    this.activeWeapon = list[(cur + 1) % list.length];
+    this.audio.playServo('ui');
+    this.showToast(`Silah: ${WEAPON_SPECS[this.activeWeapon].label}`);
+    this.emitHud();
+  }
+
+  launchFlares(): void {
+    this.audio.unlock();
+    if (this.phase !== 'playing' || (this.entity !== 'aircraft' && this.entity !== 'gcs')) return;
+    if (this.flareCooldown > 0 || this.flaresCount <= 0) return;
+    this.flaresCount = Math.max(0, this.flaresCount - 2);
+    this.flareCooldown = 0.65;
+    this.audio.playServo('flare');
+    this.showToast(`Flare Fırlatıldı (${this.flaresCount})`);
+    const b = computeAircraftBasis(this.flight.yaw, this.flight.pitch, this.flight.roll);
+    for (let i = 0; i < 6; i++) {
+      const p = this.puffData[this.puffIdx];
+      this.puffIdx = (this.puffIdx + 1) % this.puffData.length;
+      const side = i % 2 === 0 ? 1 : -1;
+      p.x = this.flight.x - b.fx * 4 + b.rx * side * 2;
+      p.y = this.flight.y - b.uy * 0.8;
+      p.z = this.flight.z - b.fz * 4 + b.rz * side * 2;
+      p.vx = b.rx * side * (16 + Math.random() * 8) - b.fx * 20;
+      p.vy = -8 - Math.random() * 6;
+      p.vz = b.rz * side * (16 + Math.random() * 8) - b.fz * 20;
+      p.maxLife = 1.6;
+      p.life = p.maxLife;
+    }
+    this.emitHud();
+  }
+
   toggleGear(): void {
     this.flight.gearTarget = this.flight.gearTarget > 0.5 ? 0 : 1;
     this.audio.playServo('gear');
+    this.showToast(this.flight.gearTarget > 0.5 ? 'Tekerlekler Açılıyor...' : 'Tekerlekler Toplanıyor...');
     if (this.flight.gearTarget > 0.5 && !this.flight.onGround) {
       this.audio.playAtcClip('landing_clear', false, 15000);
-    } else {
-      this.audio.showRadioCallout(
-        this.flight.gearTarget > 0.5 ? 'İniş takımları açıldı.' : 'İniş takımları toplandı.',
-      );
     }
     this.emitHud();
   }
@@ -739,13 +949,14 @@ export class GokvatanEngine {
     if (this.flight.airspeed > 20) return;
     this.flight.canopyTarget = this.flight.canopyTarget > 0.5 ? 0 : 1;
     this.audio.playServo('canopy');
-    this.audio.showRadioCallout(this.flight.canopyTarget > 0.5 ? 'Kanopi açıldı.' : 'Kanopi kapatıldı.');
+    this.showToast(this.flight.canopyTarget > 0.5 ? 'Kanopi Açılıyor...' : 'Kanopi Kapatılıyor...');
     this.emitHud();
   }
 
   toggleFlaps(): void {
     this.flight.flaps = this.flight.flaps > 0.2 ? 0 : 0.5;
     this.audio.playServo('ui');
+    this.showToast(this.flight.flaps > 0.2 ? 'Flap Açıldı' : 'Flap Kapatıldı');
     this.emitHud();
   }
 
@@ -876,6 +1087,7 @@ export class GokvatanEngine {
     } else if (target === 'gcs') {
       // Enter remote Kızılelma flight mode from the container!
       this.activeAircraftId = 'kizilelma';
+      this.activeWeapon = 'maml';
       this.entity = 'gcs';
       this.cameraMode = 'chase';
       this.pilot.root.visible = false;
@@ -892,11 +1104,14 @@ export class GokvatanEngine {
       this.entity = 'aircraft';
       this.pilot.root.visible = false;
       if (this.activeAircraftId === 'kaan') {
+        this.activeWeapon = 'gokdogan';
         this.audio.playAtcClip('kaan_board', true);
       } else {
+        this.activeWeapon = 'maml';
         this.audio.playAtcClip('kizilelma_fly', true);
       }
     }
+    this.snapCameraImmediate();
     this.audio.playServo('ui');
     this.emitHud();
   }
@@ -967,7 +1182,8 @@ export class GokvatanEngine {
     const sy = this.flight.y + b.ry * side - b.uy * 0.8 + b.fy * 2.5;
     const sz = this.flight.z + b.rz * side - b.uz * 0.8 + b.fz * 2.5;
 
-    const mSpeed = Math.max(this.flight.airspeed + 210, 340);
+    const wSpec = WEAPON_SPECS[this.activeWeapon];
+    const mSpeed = Math.max(this.flight.airspeed + wSpec.speed * 0.65, wSpec.speed);
     const built = buildMissileModel();
     built.root.position.set(sx, sy, sz);
     built.root.lookAt(sx + b.fx * 20, sy + b.fy * 20, sz + b.fz * 20);
@@ -985,16 +1201,17 @@ export class GokvatanEngine {
       vy: b.fy * mSpeed,
       vz: b.fz * mSpeed,
       speed: mSpeed,
-      life: 7.5,
+      life: wSpec.range / mSpeed + 2.5,
       targetId: isGuided ? this.lockTargetId : null,
     });
 
     this.missileCamId = id;
-    this.missileCamTimer = 3.0;
+    this.missileCamTimer = 2.8;
     this.cameraTrauma = 0.4;
     this.audio.playServo('missile');
+    this.showToast(isGuided ? `${wSpec.label} Ateşlendi (Kilitli)` : `${wSpec.label} Serbest Atış`);
     this.audio.showRadioCallout(
-      isGuided ? 'Tilki üç! Güdümlü Gökdoğan ateşlendi!' : 'Kilitsiz serbest Gökdoğan atışı!',
+      isGuided ? `Tilki üç! Güdümlü ${wSpec.label} ateşlendi!` : `Kilitsiz ${wSpec.label} atışı!`,
       true,
     );
     this.emitHud();
@@ -1119,8 +1336,10 @@ export class GokvatanEngine {
     const dy = e.clientY - this.lastPointerY;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
-    this.orbitYaw -= dx * 0.006;
-    this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + dy * 0.005, 0.05, 1.35);
+    const sens = this.settings.mouseSensitivity;
+    const ySign = this.settings.invertY ? -1 : 1;
+    this.orbitYaw -= dx * 0.006 * sens;
+    this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + dy * 0.005 * sens * ySign, 0.05, 1.35);
   };
 
   private onPointerUp = () => {
@@ -1161,6 +1380,8 @@ export class GokvatanEngine {
       else if (code === 'KeyH') this.toggleFlaps();
       else if (code === 'KeyM') this.toggleMute();
       else if (code === 'KeyT') this.lockNextTarget();
+      else if (code === 'KeyQ') this.switchWeapon();
+      else if (code === 'KeyX') this.launchFlares();
       else if (code === 'Space' && (this.entity === 'aircraft' || this.entity === 'gcs') && !this.flight.onGround) {
         this.fireMissile();
       } else if (code === 'KeyC') {
@@ -1172,7 +1393,6 @@ export class GokvatanEngine {
           this.setCameraMode(next);
         }
       } else if (code === 'KeyF') {
-        // Kızılelma remote flight (even airborne!) -> return as human pilot INSIDE the YKİ container!
         if (this.entity === 'gcs' || (this.entity === 'aircraft' && this.activeAircraftId === 'kizilelma')) {
           this.enterEntityMode('pilot');
         } else if (this.entity === 'aircraft') {
@@ -1183,6 +1403,7 @@ export class GokvatanEngine {
       } else if (code === 'KeyE') {
         this.handleInteract();
       } else if (code === 'KeyZ' || code === 'Backspace') {
+        this.showToast('Zaman Geri Alınıyor...');
         this.triggerRewind(true);
       }
     }
@@ -1276,6 +1497,24 @@ export class GokvatanEngine {
     );
     this.carrier.update(this.totalTime, skyState.isNight);
     this.containerBay.update(this.totalTime);
+    // Keep ocean seamlessly infinite around camera horizon!
+    this.ocean.mesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+
+    // Subtle carrier storm roll sway & living escort frigate / patrolling helicopter
+    this.carrier.root.rotation.z = this.weather === 'storm' ? Math.sin(this.totalTime * 0.9) * 0.018 : 0;
+    const fAng = this.totalTime * 0.032;
+    this.escortFrigate.position.set(Math.cos(fAng) * 340 - 40, Math.sin(this.totalTime * 1.1) * 0.35, Math.sin(fAng) * 420);
+    this.escortFrigate.rotation.y = Math.atan2(-Math.sin(fAng) * 340, Math.cos(fAng) * 420);
+    const hAng = this.totalTime * 0.24;
+    this.patrolHelo.root.position.set(Math.cos(hAng) * 240, 56 + Math.sin(this.totalTime * 1.3) * 4, Math.sin(hAng) * 240);
+    this.patrolHelo.root.rotation.y = Math.atan2(-Math.sin(hAng), Math.cos(hAng));
+    this.patrolHelo.rotor.rotation.y = this.totalTime * 22;
+
+    if (this.toastTimer > 0) {
+      this.toastTimer -= dt;
+      if (this.toastTimer <= 0) this.actionToast = '';
+    }
+    if (this.flareCooldown > 0) this.flareCooldown = Math.max(0, this.flareCooldown - dt);
 
     // Always animate patrolling enemy jets softly
     this.updateEnemies(dt);
@@ -1306,22 +1545,69 @@ export class GokvatanEngine {
         // Update missile cooldown timer
         if (this.missileCooldown > 0) this.missileCooldown = Math.max(0, this.missileCooldown - dt);
 
-        // ATC Takeoff, Approach & Landing ElevenLabs audio triggers + auto reload!
+        // Afterburner sonic boom edge sound
+        if (!this.prevAfterburner && this.flight.afterburner && !this.flight.onGround) {
+          this.audio.playServo('afterburner_boom');
+          this.showToast('Art Yakıcı Aktif!');
+        }
+        this.prevAfterburner = this.flight.afterburner;
+
+        // ATC Takeoff, Approach & Landing ElevenLabs audio triggers + auto reload/refuel!
         if (this.prevOnGround && !this.flight.onGround && !this.flight.crashed) {
           this.audio.playAtcClip('takeoff');
         } else if (!this.prevOnGround && this.flight.onGround && !this.flight.crashed) {
+          this.lastLandingVsMs = Math.abs(Math.round(this.flight.vy * 10) / 10);
+          this.audio.playServo('touchdown');
           this.ammoMissiles = 12;
+          this.flaresCount = 30;
           if (this.flight.groundSurface === 'carrier') {
-            this.audio.showRadioCallout('Güzel iniş! TCG Anadolu güvertesine hoş geldiniz. Füzeler ikmal edildi.', true);
+            this.audio.showRadioCallout(
+              `Güzel iniş (${this.lastLandingVsMs.toFixed(1)} m/s)! TCG Anadolu güvertesinde ikmal başladı.`,
+              true,
+            );
           } else {
             const ap = findAirportAt(this.flight.x, this.flight.z);
             this.audio.showRadioCallout(
-              ap ? `Teker koyuldu. ${ap.name} pistine hoş geldiniz.` : 'Araziye inildi.',
+              ap
+                ? `Teker koyuldu (${this.lastLandingVsMs.toFixed(1)} m/s). ${ap.name} pistine hoş geldiniz.`
+                : 'Araziye inildi.',
               true,
             );
           }
         }
         this.prevOnGround = this.flight.onGround;
+
+        // Automatic refuel when parked on carrier/airbase OR when 4x4 truck pulls near jet
+        const nearTruck = Math.hypot(this.vehiclePos.x - this.flight.x, this.vehiclePos.z - this.flight.z) < 22;
+        const canRefuelHere =
+          (this.flight.onGround &&
+            this.flight.airspeed < 5 &&
+            (this.flight.groundSurface === 'carrier' || this.flight.groundSurface === 'runway')) ||
+          nearTruck;
+        const wantsRefuel = this.refueling ? this.flight.fuel < 99.9 : this.flight.fuel < 95;
+        if (canRefuelHere && wantsRefuel) {
+          this.refueling = true;
+          this.flight.fuel = Math.min(100, this.flight.fuel + dt * 16);
+          if (this.flight.fuel >= 100) {
+            this.refueling = false;
+            this.showToast('Yakıt ve Mühimmat Tam!');
+          }
+        } else {
+          this.refueling = false;
+        }
+
+        // Low-altitude Pull-Up warning alert
+        if (!this.flight.onGround && !this.flight.crashed) {
+          const surfWarn = sampleSurfaceAt(this.flight.x, this.flight.z, this.totalTime, stormAmp, this.flight.y);
+          const aglWarn = this.flight.y - surfWarn.height;
+          if (aglWarn < 65 && this.flight.vy < -7.5 && this.flight.airspeed > 40) {
+            this.pullUpTimer -= dt;
+            if (this.pullUpTimer <= 0) {
+              this.pullUpTimer = 1.1;
+              this.audio.playServo('pull_up');
+            }
+          }
+        }
 
         // Proximity ATC voice calls on approach to TCG Anadolu or Ege Ana Hava Üssü
         if (!this.flight.onGround && !this.flight.crashed) {
@@ -1482,6 +1768,19 @@ export class GokvatanEngine {
         }
         continue;
       }
+      if (e.kind === 'ground') continue;
+      if (e.kind === 'sea') {
+        const angVel = (e.speed / Math.max(40, e.orbitR)) * e.orbitDir;
+        e.orbitAng += angVel * dt;
+        const nx = e.centerX + Math.cos(e.orbitAng) * e.orbitR;
+        const nz = e.centerZ + Math.sin(e.orbitAng) * e.orbitR;
+        e.yaw = Math.atan2(nx - e.x, nz - e.z);
+        e.x = nx;
+        e.z = nz;
+        e.mesh.position.set(nx, 0.2 + Math.sin(this.totalTime * 1.4 + e.id) * 0.4, nz);
+        e.mesh.rotation.set(0, e.yaw, 0);
+        continue;
+      }
       const angVel = (e.speed / e.orbitR) * e.orbitDir;
       e.orbitAng += angVel * dt;
       const nx = e.centerX + Math.cos(e.orbitAng) * e.orbitR;
@@ -1495,7 +1794,7 @@ export class GokvatanEngine {
       e.mesh.position.set(e.x, e.y, e.z);
       e.mesh.rotation.order = 'YXZ';
       e.mesh.rotation.set(-e.pitch, e.yaw, 0.34 * e.orbitDir);
-      e.flame.scale.setScalar(0.88 + Math.sin(this.totalTime * 32 + e.id) * 0.14);
+      e.flame?.scale.setScalar(0.88 + Math.sin(this.totalTime * 32 + e.id) * 0.14);
     }
   }
 
@@ -2156,6 +2455,21 @@ export class GokvatanEngine {
     const stormAmp = this.weather === 'storm' ? 0.92 : 0.1;
     const surf = sampleSurfaceAt(activePos.x, activePos.z, this.totalTime, stormAmp, activePos.y);
 
+    const aglM = Math.max(0, Math.round(activePos.y - surf.height));
+    const pullUpWarning =
+      (this.entity === 'aircraft' || this.entity === 'gcs') &&
+      !this.flight.onGround &&
+      aglM < 65 &&
+      this.flight.vy < -7.5;
+    const debriefGrade: 'S' | 'A' | 'B' | 'C' =
+      this.missionOutcome !== 'victory'
+        ? 'C'
+        : this.lastLandingVsMs <= 3.5 && this.flight.fuel >= 35
+          ? 'S'
+          : this.lastLandingVsMs <= 6.5 && this.flight.fuel >= 15
+            ? 'A'
+            : 'B';
+
     this.onHud({
       phase: this.phase,
       entity: this.entity,
@@ -2172,12 +2486,14 @@ export class GokvatanEngine {
       nextWaypointBearing: nextWpBearing,
       missionComplete: this.missionComplete,
       missionOutcome: this.missionOutcome,
+      debriefGrade,
+      lastLandingVsMs: this.lastLandingVsMs,
       playerX: activePos.x,
       playerZ: activePos.z,
       speedKnots: Math.round(activeSpeedMs * 1.94384),
       speedKmh: Math.round(activeSpeedMs * 3.6),
       altitudeM: Math.round(activePos.y),
-      aglM: Math.max(0, Math.round(activePos.y - surf.height)),
+      aglM,
       headingDeg,
       pitchDeg: Math.round((this.flight.pitch * 180) / Math.PI),
       rollDeg: Math.round((this.flight.roll * 180) / Math.PI),
@@ -2195,12 +2511,16 @@ export class GokvatanEngine {
       aoaDeg: Math.round((this.flight.aoa * 180) / Math.PI),
       gLoad: Number(this.flight.gLoad.toFixed(1)),
       stalling: this.flight.stalling,
+      pullUpWarning,
       crashed: this.flight.crashed,
       crashReason: this.flight.crashReason,
       fuelPct: Math.round(this.flight.fuel),
+      refueling: this.refueling,
       rewindAvailable: this.rewind.percentFull,
       rewinding: this.rewinding,
+      activeWeapon: this.activeWeapon,
       ammoMissiles: this.ammoMissiles,
+      flaresCount: this.flaresCount,
       lockTargetId: locked ? locked.id : null,
       lockTargetName,
       lockDistM,
@@ -2215,14 +2535,23 @@ export class GokvatanEngine {
       enemyKillGoal: this.mission.requireEnemyKills ?? 0,
       mapEnemies: this.enemies
         .filter((e) => e.alive)
-        .map((e) => ({ id: e.id, x: e.x, z: e.z, yaw: e.yaw, locked: e.id === this.lockTargetId })),
+        .map((e) => ({
+          id: e.id,
+          x: e.x,
+          z: e.z,
+          yaw: e.yaw,
+          locked: e.id === this.lockTargetId,
+          kind: e.kind,
+        })),
       mapMissiles: this.missiles.map((m) => ({ x: m.x, z: m.z })),
       atcSubtitle: this.atcSubtitle,
+      actionToast: this.actionToast,
       nearbyPrompt: this.computeNearbyPrompt(),
       carrierDistM,
       carrierBearingDeg,
       fps: this.fps,
       graphicsPreset: this.graphicsPreset,
+      settings: this.settings,
       muted: this.audio.isMuted(),
       elapsedSec: Math.floor(this.elapsedSec),
     });

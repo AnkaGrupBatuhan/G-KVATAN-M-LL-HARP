@@ -465,18 +465,10 @@ export function stepFlightPhysics(
   state.y += state.vy * dt;
   state.z += state.vz * dt;
 
-  // World soft boundary turn-back (keep within expanded open world 6200m radius)
-  const worldR = Math.hypot(state.x, state.z);
-  if (worldR > 6200) {
-    const pull = 6200 / worldR;
-    state.x *= pull;
-    state.z *= pull;
-    state.yaw = wrapAngle(Math.atan2(-state.x, -state.z));
-  }
-
-  // Max ceiling
-  if (state.y > 2400) {
-    state.y = 2400;
+  // Unlimited horizontal airspace — zero invisible boundary wall!
+  // Generous high-altitude stratosphere ceiling
+  if (state.y > 4500) {
+    state.y = 4500;
     if (state.vy > 0) state.vy = 0;
   }
 

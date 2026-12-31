@@ -54,8 +54,21 @@ export class AudioEngine {
 
   private muted = false;
   private initialized = false;
+  private engineGainScale = 1;
+  private sfxGainScale = 1;
+  private radioGainScale = 1;
+  private radioGainNode: GainNode | null = null;
   private lastSubAt = 0;
   private onAtcSubtitle: ((text: string) => void) | null = null;
+
+  setMixVolumes(engineVol: number, sfxVol: number, radioVol: number): void {
+    this.engineGainScale = Math.max(0, Math.min(1, engineVol));
+    this.sfxGainScale = Math.max(0, Math.min(1, sfxVol));
+    this.radioGainScale = Math.max(0, Math.min(1, radioVol));
+    if (this.radioGainNode) {
+      this.radioGainNode.gain.value = 1.65 * this.radioGainScale;
+    }
+  }
 
   setAtcSubtitleListener(cb: (text: string) => void): void {
     this.onAtcSubtitle = cb;
@@ -100,12 +113,13 @@ export class AudioEngine {
       comp.threshold.value = -16;
       comp.ratio.value = 4;
       const radioGain = ctx.createGain();
-      radioGain.gain.value = 1.65;
+      radioGain.gain.value = 1.65 * this.radioGainScale;
       hp.connect(presence);
       presence.connect(lp);
       lp.connect(comp);
       comp.connect(radioGain);
       radioGain.connect(master);
+      this.radioGainNode = radioGain;
       this.radioInput = hp;
 
       // Shared pink-ish noise buffer
@@ -338,13 +352,17 @@ export class AudioEngine {
     const muffle = params.isCockpit ? 0.55 + params.canopyOpen * 0.45 : 1.0;
     const freq = 180 + params.throttle * 420 + (params.afterburner ? 90 : 0);
     this.jetOsc.frequency.setTargetAtTime(freq, t, 0.1);
-    this.jetOscGain.gain.setTargetAtTime((0.02 + params.throttle * 0.055) * muffle, t, 0.1);
+    this.jetOscGain.gain.setTargetAtTime((0.02 + params.throttle * 0.055) * muffle * this.engineGainScale, t, 0.1);
 
     const speedNoise = Math.min(1, params.airspeed / 190) * 0.12;
-    this.roarGain.gain.setTargetAtTime((0.035 + params.throttle * 0.21 + speedNoise) * muffle, t, 0.08);
+    this.roarGain.gain.setTargetAtTime(
+      (0.035 + params.throttle * 0.21 + speedNoise) * muffle * this.engineGainScale,
+      t,
+      0.08,
+    );
     this.roarFilter.frequency.setTargetAtTime((240 + params.throttle * 940) * muffle, t, 0.1);
 
-    this.abGain.gain.setTargetAtTime(params.afterburner ? 0.36 * muffle : 0, t, 0.08);
+    this.abGain.gain.setTargetAtTime(params.afterburner ? 0.36 * muffle * this.engineGainScale : 0, t, 0.08);
   }
 
   playServo(
@@ -359,9 +377,13 @@ export class AudioEngine {
       | 'lock_beep'
       | 'locked'
       | 'missile'
-      | 'explosion',
+      | 'explosion'
+      | 'flare'
+      | 'pull_up'
+      | 'touchdown'
+      | 'afterburner_boom',
   ): void {
-    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.sfxGainScale <= 0.01) return;
     const t = this.ctx.currentTime;
 
     if (kind === 'squelch_tail' && this.noiseBuf) {
@@ -480,11 +502,64 @@ export class AudioEngine {
       gain.connect(this.masterGain);
       osc.start(t);
       osc.stop(t + 0.27);
+    } else if (kind === 'flare' && this.noiseBuf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'highpass';
+      filt.frequency.value = 1800;
+      gain.gain.setValueAtTime(0.24 * this.sfxGainScale, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+      src.connect(filt);
+      filt.connect(gain);
+      gain.connect(this.masterGain);
+      src.start(t);
+      src.stop(t + 0.2);
+      return;
+    } else if (kind === 'pull_up') {
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(820, t);
+      osc.frequency.setValueAtTime(620, t + 0.12);
+      gain.gain.setValueAtTime(0.08 * this.sfxGainScale, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.28);
+    } else if (kind === 'touchdown' && this.noiseBuf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.value = 1900;
+      gain.gain.setValueAtTime(0.28 * this.sfxGainScale, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      src.connect(filt);
+      filt.connect(gain);
+      gain.connect(this.masterGain);
+      src.start(t);
+      src.stop(t + 0.16);
+      return;
+    } else if (kind === 'afterburner_boom' && this.noiseBuf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'lowpass';
+      filt.frequency.setValueAtTime(360, t);
+      filt.frequency.exponentialRampToValueAtTime(90, t + 0.45);
+      gain.gain.setValueAtTime(0.42 * this.sfxGainScale, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
+      src.connect(filt);
+      filt.connect(gain);
+      gain.connect(this.masterGain);
+      src.start(t);
+      src.stop(t + 0.52);
+      return;
     } else if (kind === 'crash') {
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(120, t);
       osc.frequency.exponentialRampToValueAtTime(28, t + 0.65);
-      gain.gain.setValueAtTime(0.32, t);
+      gain.gain.setValueAtTime(0.32 * this.sfxGainScale, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
       osc.connect(gain);
       gain.connect(this.masterGain);

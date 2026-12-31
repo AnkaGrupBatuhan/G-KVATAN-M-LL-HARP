@@ -5,6 +5,34 @@ export type CameraMode = 'chase' | 'cockpit' | 'orbit' | 'carrier';
 export type ControlEntity = 'aircraft' | 'pilot' | 'vehicle' | 'motor' | 'gcs';
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 export type GraphicsPreset = 'auto' | 'hd620' | 'high';
+export type WeaponId = 'gokdogan' | 'bozdogan' | 'som' | 'maml' | 'tolun';
+
+export interface WeaponSpec {
+  id: WeaponId;
+  label: string;
+  speed: number;
+  damage: number;
+  turnRate: number;
+  range: number;
+  forAircraft: AircraftId;
+}
+
+export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
+  gokdogan: { id: 'gokdogan', label: 'Gökdoğan', speed: 420, damage: 100, turnRate: 5.5, range: 3600, forAircraft: 'kaan' },
+  bozdogan: { id: 'bozdogan', label: 'Bozdoğan', speed: 370, damage: 100, turnRate: 9.2, range: 2200, forAircraft: 'kaan' },
+  som: { id: 'som', label: 'SOM Seyir', speed: 310, damage: 180, turnRate: 4.1, range: 5200, forAircraft: 'kaan' },
+  maml: { id: 'maml', label: 'MAM-L', speed: 290, damage: 100, turnRate: 7.4, range: 3200, forAircraft: 'kizilelma' },
+  tolun: { id: 'tolun', label: 'Tolun', speed: 265, damage: 150, turnRate: 4.8, range: 4400, forAircraft: 'kizilelma' },
+};
+
+export interface UserSettings {
+  mouseSensitivity: number; // 0.4..2.0
+  invertY: boolean;
+  engineVol: number; // 0..1
+  sfxVol: number; // 0..1
+  radioVol: number; // 0..1
+  fpsCap: 0 | 30 | 60;
+}
 
 export type MissionId =
   | 'free_flight'
@@ -12,7 +40,9 @@ export type MissionId =
   | 'air_intercept'
   | 'siha_strike'
   | 'base_explore'
-  | 'storm_rescue';
+  | 'storm_rescue'
+  | 'canyon_low'
+  | 'emergency_landing';
 
 export interface MissionDef {
   id: MissionId;
@@ -28,6 +58,7 @@ export interface MissionDef {
   startAsPilot?: boolean;
   requireEnemyKills?: number;
   startAirborne?: boolean;
+  initialFuel?: number;
 }
 
 export interface FlightState {
@@ -99,6 +130,7 @@ export interface MapMarkerEnemy {
   z: number;
   yaw: number;
   locked: boolean;
+  kind?: 'air' | 'sea' | 'ground';
 }
 
 export interface HudSnapshot {
@@ -117,6 +149,8 @@ export interface HudSnapshot {
   nextWaypointBearing: number;
   missionComplete: boolean;
   missionOutcome: 'none' | 'victory' | 'crash';
+  debriefGrade: 'S' | 'A' | 'B' | 'C';
+  lastLandingVsMs: number;
   // Flight data
   playerX: number;
   playerZ: number;
@@ -140,14 +174,18 @@ export interface HudSnapshot {
   aoaDeg: number;
   gLoad: number;
   stalling: boolean;
+  pullUpWarning: boolean;
   crashed: boolean;
   crashReason: string;
   fuelPct: number;
+  refueling: boolean;
   // Rewind
   rewindAvailable: number;
   rewinding: boolean;
-  // Combat, Missiles & Tactical Map
+  // Combat, Weapons, Flares & Tactical Map
+  activeWeapon: WeaponId;
   ammoMissiles: number;
+  flaresCount: number;
   lockTargetId: number | null;
   lockTargetName: string;
   lockDistM: number;
@@ -163,6 +201,7 @@ export interface HudSnapshot {
   mapEnemies: MapMarkerEnemy[];
   mapMissiles: Array<{ x: number; z: number }>;
   atcSubtitle: string;
+  actionToast: string;
   // Interactions
   nearbyPrompt: string;
   carrierDistM: number;
@@ -171,13 +210,14 @@ export interface HudSnapshot {
   graphicsPreset: GraphicsPreset;
   muted: boolean;
   elapsedSec: number;
+  settings: UserSettings;
 }
 
 export const MISSIONS: MissionDef[] = [
   {
     id: 'free_flight',
     title: 'Serbest Uçuş',
-    subtitle: 'TCG Anadolu, büyük Ege Ana Üssü ve dağlık kıyılarda sınırsız serbest uçuş',
+    subtitle: 'Sınırsız gökyüzü, TCG Anadolu, Ege Ana Üssü ve dağlık kıyılarda serbest uçuş',
     aircraft: 'kaan',
     weather: 'clear',
     timeOfDay: 'day',
@@ -213,7 +253,7 @@ export const MISSIONS: MissionDef[] = [
   {
     id: 'air_intercept',
     title: 'Hava Sahası Önleme',
-    subtitle: 'Geniş haritaya dağılmış düşmanları görsel menzilde bul (T kilit, Space füze)',
+    subtitle: 'Hava, deniz ve kara hedeflerini bul (Q silah, T kilit, Space füze, X flare)',
     aircraft: 'kaan',
     weather: 'clear',
     timeOfDay: 'day',
@@ -225,7 +265,7 @@ export const MISSIONS: MissionDef[] = [
   {
     id: 'siha_strike',
     title: 'Kızılelma YKİ Operasyonu',
-    subtitle: 'Konteynerden Kızılelma uçur; F tuşuyla insan olarak konteynere dön',
+    subtitle: 'Konteynerden Kızılelma uçur (MAM-L / Tolun); F tuşuyla konteynere dön',
     aircraft: 'kizilelma',
     weather: 'clear',
     timeOfDay: 'sunset',
@@ -234,9 +274,40 @@ export const MISSIONS: MissionDef[] = [
     waypoints: [],
   },
   {
+    id: 'canyon_low',
+    title: 'Alçak İrtifa Geçişi',
+    subtitle: 'Kıyı ve dağ geçitlerinden radarın altında süzülerek kontrol noktalarını geç',
+    aircraft: 'kaan',
+    weather: 'clear',
+    timeOfDay: 'day',
+    startLocation: 'airbase',
+    startAirborne: true,
+    waypoints: [
+      { x: 1700, y: 78, z: -600, label: 'Kuzey Boğazı', radius: 135 },
+      { x: 1300, y: 72, z: -1400, label: 'Kıyı Vadisi', radius: 145 },
+      { x: 500, y: 68, z: -1850, label: 'Ada Geçidi', radius: 145 },
+      { x: 0, y: 65, z: -620, label: 'L400 Dönüş', radius: 140 },
+    ],
+  },
+  {
+    id: 'emergency_landing',
+    title: 'Acil Durum İnişi',
+    subtitle: 'Kritik yakıtla (%18) fırtına altında TCG Anadolu güvertesine güvenli iniş yap',
+    aircraft: 'kaan',
+    weather: 'storm',
+    timeOfDay: 'sunset',
+    startLocation: 'airbase',
+    startAirborne: true,
+    initialFuel: 18,
+    requireCarrierLanding: true,
+    waypoints: [
+      { x: 0, y: 95, z: -760, label: 'Acil Yaklaşma', radius: 130 },
+    ],
+  },
+  {
     id: 'storm_rescue',
     title: 'Fırtına İntikali',
-    subtitle: 'Fırtınalı açık denizden Ege Ana Üssü pistine güvenli iniş yap',
+    subtitle: 'Rüzgarlı fırtınada açık denizden Ege Ana Üssü pistine güvenli iniş yap',
     aircraft: 'kaan',
     weather: 'storm',
     timeOfDay: 'sunset',

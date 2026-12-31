@@ -460,8 +460,9 @@ export function buildTerrainAndAirbase(textures: TextureLibrary, lowSpec: boolea
     }
     pos.setY(i, h);
 
-    if (h < 6) tmp.copy(cSand);
-    else if (h < 42) tmp.copy(cGrass).lerp(cForest, (h - 6) / 36);
+    if (h < -2) tmp.set('#0e1c2a');
+    else if (h < 5) tmp.copy(cSand).lerp(cGrass, Math.max(0, h / 5));
+    else if (h < 42) tmp.copy(cGrass).lerp(cForest, (h - 5) / 37);
     else if (h < 120) tmp.copy(cForest).lerp(cRock, (h - 42) / 78);
     else if (h < 210) tmp.copy(cRock).lerp(cSnow, Math.min(1, (h - 120) / 90));
     else tmp.copy(cSnow);
@@ -619,7 +620,18 @@ export function buildTerrainAndAirbase(textures: TextureLibrary, lowSpec: boolea
   const railMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.45, metalness: 0.65 });
   const polePositions: Array<[number, number]> = [];
 
+  // Add smooth rounded asphalt corner caps at every highway waypoint so bends look continuous!
+  const capMat = roadMat;
   for (const hw of HIGHWAYS) {
+    for (let i = 0; i < hw.points.length; i++) {
+      const [px, pz] = hw.points[i];
+      const cap = new THREE.Mesh(
+        new THREE.CylinderGeometry(hw.width * 0.56, hw.width * 0.58, 0.36, 12),
+        capMat,
+      );
+      cap.position.set(px, hw.elevation + 0.035, pz);
+      group.add(cap);
+    }
     for (let i = 0; i < hw.points.length - 1; i++) {
       const [ax, az] = hw.points[i];
       const [bx, bz] = hw.points[i + 1];
@@ -631,33 +643,33 @@ export function buildTerrainAndAirbase(textures: TextureLibrary, lowSpec: boolea
       const mz = (az + bz) * 0.5;
 
       // Asphalt slab slightly raised above graded terrain (zero clipping!)
-      const slab = new THREE.Mesh(new THREE.BoxGeometry(hw.width, 0.35, len + hw.width * 0.65), roadMat);
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(hw.width, 0.36, len + hw.width * 0.25), roadMat);
       slab.position.set(mx, hw.elevation + 0.04, mz);
       slab.rotation.y = ang;
       slab.receiveShadow = true;
       group.add(slab);
 
       // Dashed yellow center divider + white shoulder lines
-      const dashCount = Math.max(2, Math.floor(len / 26));
+      const dashCount = Math.max(2, Math.floor(len / 24));
       for (let d = 0; d < dashCount; d++) {
         const t = (d + 0.5) / dashCount;
-        const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.45, 9), yellowLineMat);
+        const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 8.5), yellowLineMat);
         dash.rotation.x = -Math.PI / 2;
         dash.rotation.z = -ang;
         dash.position.set(ax + dx * t, hw.elevation + 0.24, az + dz * t);
         group.add(dash);
       }
       for (const side of [-1, 1] as const) {
-        const nx = Math.cos(ang) * side * (hw.width * 0.46);
-        const nz = -Math.sin(ang) * side * (hw.width * 0.46);
-        const line = new THREE.Mesh(new THREE.PlaneGeometry(0.32, len + 2), whiteLineMat);
+        const nx = Math.cos(ang) * side * (hw.width * 0.45);
+        const nz = -Math.sin(ang) * side * (hw.width * 0.45);
+        const line = new THREE.Mesh(new THREE.PlaneGeometry(0.32, len), whiteLineMat);
         line.rotation.x = -Math.PI / 2;
         line.rotation.z = -ang;
         line.position.set(mx + nx, hw.elevation + 0.23, mz + nz);
         group.add(line);
 
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.75, len), railMat);
-        rail.position.set(mx + nx * 1.12, hw.elevation + 0.58, mz + nz * 1.12);
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.72, len * 0.94), railMat);
+        rail.position.set(mx + nx * 1.14, hw.elevation + 0.56, mz + nz * 1.14);
         rail.rotation.y = ang;
         group.add(rail);
       }
@@ -670,62 +682,79 @@ export function buildTerrainAndAirbase(textures: TextureLibrary, lowSpec: boolea
     }
   }
 
-  // Instanced highway light poles (super cheap for Intel HD 620!)
+  // Instanced highway light poles seated directly on local ground (super cheap for Intel HD 620!)
   if (polePositions.length > 0) {
     const poleGeo = new THREE.CylinderGeometry(0.14, 0.2, 8.5, 6);
     poleGeo.translate(0, 4.25, 0);
     const poles = new THREE.InstancedMesh(poleGeo, darkSteelMat, polePositions.length);
-    const lamps = new THREE.InstancedMesh(new THREE.SphereGeometry(0.42, 6, 6), lampGlowMat, polePositions.length);
+    const lamps = new THREE.InstancedMesh(new THREE.SphereGeometry(0.45, 6, 6), lampGlowMat, polePositions.length);
     const dObj = new THREE.Object3D();
     polePositions.forEach(([px, pz], idx) => {
-      dObj.position.set(px, 20.0, pz);
+      const py = Math.max(20.0, terrainHeightAt(px, pz));
+      dObj.position.set(px, py - 0.15, pz);
       dObj.scale.setScalar(1);
       dObj.updateMatrix();
       poles.setMatrixAt(idx, dObj.matrix);
-      dObj.position.set(px, 28.6, pz);
+      dObj.position.set(px, py + 8.45, pz);
       dObj.updateMatrix();
       lamps.setMatrixAt(idx, dObj.matrix);
     });
     group.add(poles, lamps);
   }
 
-  // 4. Instanced Pine Trees scattered naturally around hills & mountains (never on runway or highway!)
-  const treeCount = lowSpec ? 210 : 380;
-  const coneGeo = new THREE.ConeGeometry(4.8, 18, 6);
-  coneGeo.translate(0, 9, 0);
-  const treeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 });
+  // 4. Instanced Pine Trees with trunks deeply seated on flat/gentle hills (zero floating trees!)
+  const treeCount = lowSpec ? 220 : 380;
+  const trunkGeo = new THREE.CylinderGeometry(0.65, 1.0, 7.5, 6);
+  trunkGeo.translate(0, 2.2, 0);
+  const coneGeo = new THREE.ConeGeometry(5.2, 17, 6);
+  coneGeo.translate(0, 11.5, 0);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3621, roughness: 0.95 });
+  const treeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
+  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
   const trees = new THREE.InstancedMesh(coneGeo, treeMat, treeCount);
   const dummy = new THREE.Object3D();
   const cTree = new THREE.Color();
 
   let placed = 0;
-  for (let i = 0; i < 3200 && placed < treeCount; i++) {
+  for (let i = 0; i < 4200 && placed < treeCount; i++) {
     const txPos = -3800 + ((i * 613) % 8600);
     const tzPos = -4000 + ((i * 887) % 8000);
     if (
-      txPos > ap.apronMinX - 50 &&
-      txPos < ap.apronMaxX + 50 &&
-      tzPos > ap.apronMinZ - 50 &&
-      tzPos < ap.apronMaxZ + 50
+      txPos > ap.apronMinX - 180 &&
+      txPos < ap.apronMaxX + 180 &&
+      tzPos > ap.apronMinZ - 180 &&
+      tzPos < ap.apronMaxZ + 180
     ) {
       continue;
     }
     if (isOnHighway(txPos, tzPos)) continue;
     const th = terrainHeightAt(txPos, tzPos);
-    if (th < 10 || th > 118) continue;
+    if (th < 14 || th > 105) continue;
+    // Skip steep slopes so no tree ever hangs off a cliff edge!
+    const hMax = Math.max(
+      Math.abs(terrainHeightAt(txPos + 14, tzPos) - th),
+      Math.abs(terrainHeightAt(txPos - 14, tzPos) - th),
+      Math.abs(terrainHeightAt(txPos, tzPos + 14) - th),
+      Math.abs(terrainHeightAt(txPos, tzPos - 14) - th),
+    );
+    if (hMax > 3.6) continue;
     const sc = 0.72 + ((i * 29) % 10) * 0.1;
-    dummy.position.set(txPos, th - 0.5, tzPos);
+    // Sink base cleanly -2.4m into terrain so low-spec triangle interpolation never exposes a gap
+    dummy.position.set(txPos, th - 2.4, tzPos);
     dummy.scale.set(sc, sc * (0.9 + (i % 4) * 0.12), sc);
     dummy.rotation.y = (i * 1.1) % (Math.PI * 2);
     dummy.updateMatrix();
+    trunks.setMatrixAt(placed, dummy.matrix);
     trees.setMatrixAt(placed, dummy.matrix);
-    cTree.setHSL(0.32 + (i % 5) * 0.015, 0.35, 0.17 + (i % 6) * 0.02);
+    cTree.setHSL(0.32 + (i % 5) * 0.015, 0.34, 0.17 + (i % 6) * 0.02);
     trees.setColorAt(placed, cTree);
     placed++;
   }
+  trunks.count = placed;
   trees.count = placed;
+  trunks.computeBoundingSphere();
   trees.computeBoundingSphere();
-  group.add(trees);
+  group.add(trunks, trees);
 
   return group;
 }
@@ -1134,4 +1163,101 @@ export function buildPilotModel(): PilotRig {
 
   root.add(torso, harness, head, visor, leftLeg, rightLeg, leftArm, rightArm);
   return { root, leftLeg, rightLeg, leftArm, rightArm };
+}
+
+/**
+ * Lightweight Escort Frigate (TCG İstanbul F-515 style) sailing near TCG Anadolu.
+ */
+export function buildEscortFrigate(): THREE.Group {
+  const g = new THREE.Group();
+  const hullMat = new THREE.MeshStandardMaterial({ color: 0x7b8894, roughness: 0.58, metalness: 0.3 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.6 });
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(11, 5.2, 74), hullMat);
+  hull.position.y = 2.0;
+  const bow = new THREE.Mesh(new THREE.ConeGeometry(7.8, 16, 4), hullMat);
+  bow.rotation.x = Math.PI / 2;
+  bow.rotation.y = Math.PI / 4;
+  bow.scale.set(1, 1, 0.45);
+  bow.position.set(0, 2.0, 45);
+  const superStruct = new THREE.Mesh(new THREE.BoxGeometry(8.5, 8, 28), hullMat);
+  superStruct.position.set(0, 7.6, 4);
+  const mast = new THREE.Mesh(new THREE.ConeGeometry(2.6, 13, 4), hullMat);
+  mast.position.set(0, 17, 2);
+  const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.3, 4.2, 6), darkMat);
+  gun.rotation.x = Math.PI / 2;
+  gun.position.set(0, 5.4, 30);
+  const turret = new THREE.Mesh(new THREE.SphereGeometry(1.4, 8, 8), hullMat);
+  turret.position.set(0, 5.1, 27);
+  const heloPad = new THREE.Mesh(new THREE.PlaneGeometry(9.6, 12), darkMat);
+  heloPad.rotation.x = -Math.PI / 2;
+  heloPad.position.set(0, 4.65, -28);
+  g.add(hull, bow, superStruct, mast, turret, gun, heloPad);
+  return g;
+}
+
+/**
+ * Lightweight Patrolling Naval Helicopter circling TCG Anadolu task force.
+ */
+export function buildPatrolHelo(): { root: THREE.Group; rotor: THREE.Object3D } {
+  const root = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.45, metalness: 0.55 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.12, metalness: 0.9 });
+  const fuse = new THREE.Mesh(new THREE.BoxGeometry(2.0, 2.0, 5.6), bodyMat);
+  const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.05, 8, 8), glassMat);
+  canopy.position.set(0, 0.25, 2.5);
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.8, 5.4), bodyMat);
+  tail.position.set(0, 0.45, -5.0);
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.2, 2.1, 1.3), bodyMat);
+  fin.position.set(0, 1.1, -7.2);
+  const rotor = new THREE.Group();
+  rotor.position.set(0, 1.35, 0.3);
+  const b1 = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.08, 0.32), glassMat);
+  const b2 = b1.clone();
+  b2.rotation.y = Math.PI / 2;
+  rotor.add(b1, b2);
+  root.add(fuse, canopy, tail, fin, rotor);
+  return { root, rotor };
+}
+
+/**
+ * Hostile exercise surface target boat on the open sea (SOM / MAM-L / Tolun target).
+ */
+export function buildTargetBoat(): THREE.Group {
+  const g = new THREE.Group();
+  const hull = new THREE.Mesh(
+    new THREE.BoxGeometry(8, 3.8, 28),
+    new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.7 }),
+  );
+  hull.position.y = 1.4;
+  const deck = new THREE.Mesh(
+    new THREE.BoxGeometry(5.5, 3.4, 9),
+    new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.6 }),
+  );
+  deck.position.set(0, 4.4, -2);
+  const beacon = new THREE.Mesh(
+    new THREE.SphereGeometry(1.1, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0xef4444 }),
+  );
+  beacon.position.set(0, 7.6, -2);
+  g.add(hull, deck, beacon);
+  return g;
+}
+
+/**
+ * Coastal hostile radar exercise target site (SOM / MAM-L / Tolun target).
+ */
+export function buildRadarTarget(): THREE.Group {
+  const g = new THREE.Group();
+  const base = new THREE.Mesh(
+    new THREE.CylinderGeometry(6, 7.5, 7, 8),
+    new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.85 }),
+  );
+  base.position.y = 3.5;
+  const dish = new THREE.Mesh(
+    new THREE.SphereGeometry(5.2, 10, 8),
+    new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.55 }),
+  );
+  dish.position.y = 10.5;
+  g.add(base, dish);
+  return g;
 }

@@ -1,13 +1,14 @@
-import { ChevronDown, ChevronUp, Crosshair, Undo2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Crosshair, Flame, Undo2 } from 'lucide-react';
 import { AIRPORTS } from '../game/worldMath';
-import type {
-  AircraftId,
-  CameraMode,
-  ControlEntity,
-  GraphicsPreset,
-  HudSnapshot,
-  TimeOfDayMode,
-  WeatherMode,
+import {
+  WEAPON_SPECS,
+  type AircraftId,
+  type CameraMode,
+  type ControlEntity,
+  type GraphicsPreset,
+  type HudSnapshot,
+  type TimeOfDayMode,
+  type WeatherMode,
 } from '../game/types';
 
 interface ControlDockProps {
@@ -24,11 +25,14 @@ interface ControlDockProps {
   onToggleCanopy: () => void;
   onToggleFlaps: () => void;
   onLockTarget: () => void;
+  onSwitchWeapon: () => void;
   onFireMissile: () => void;
+  onLaunchFlares: () => void;
   onSetThrottle: (v: number) => void;
   onRewindHold: (active: boolean) => void;
   onTeleport: (loc: string) => void;
   onSetGraphics: (p: GraphicsPreset) => void;
+  onFocusCanvas: () => void;
 }
 
 export function ControlDock({
@@ -45,14 +49,19 @@ export function ControlDock({
   onToggleCanopy,
   onToggleFlaps,
   onLockTarget,
+  onSwitchWeapon,
   onFireMissile,
+  onLaunchFlares,
   onSetThrottle,
   onRewindHold,
   onTeleport,
   onSetGraphics,
+  onFocusCanvas,
 }: ControlDockProps) {
+  const activeWeaponLabel = WEAPON_SPECS[hud.activeWeapon]?.label ?? hud.activeWeapon;
+
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-3 z-20 flex flex-col items-center px-3">
+    <div className="pointer-events-none fixed inset-x-0 bottom-2 z-20 flex flex-col items-center px-2">
       <button
         type="button"
         tabIndex={-1}
@@ -60,15 +69,16 @@ export function ControlDock({
         onClick={(e) => {
           e.currentTarget.blur();
           onToggleCollapse();
+          onFocusCanvas();
         }}
-        className="pointer-events-auto mb-1 inline-flex items-center gap-1.5 rounded-t border border-b-0 border-white/15 bg-slate-950/88 px-3 py-1 text-[11px] font-medium tracking-wide text-slate-200 hover:bg-slate-900"
+        className="pointer-events-auto mb-0.5 inline-flex items-center gap-1 rounded-t border border-b-0 border-white/15 bg-slate-950/90 px-2.5 py-0.5 text-[10px] font-medium tracking-wide text-slate-200 hover:bg-slate-900"
       >
-        {collapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+        {collapsed ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
         <span>{collapsed ? 'Kontroller' : 'Gizle'}</span>
       </button>
 
       {!collapsed && (
-        <div className="pointer-events-auto flex max-w-[97vw] flex-nowrap items-center justify-center gap-2 overflow-x-auto rounded border border-white/15 bg-slate-950/88 px-2.5 py-2 text-xs shadow-xl">
+        <div className="pointer-events-auto flex max-w-[calc(100vw-16px)] flex-wrap items-center justify-center gap-x-2 gap-y-1.5 rounded border border-white/15 bg-slate-950/90 px-2.5 py-1.5 text-[11px] shadow-xl">
           {/* Aircraft & Mode */}
           <div className="flex items-center gap-1">
             <select
@@ -81,10 +91,11 @@ export function ControlDock({
                   : 'Hava aracı seç'
               }
               onChange={(e) => {
-                e.currentTarget.blur();
                 onSetAircraft(e.target.value as AircraftId);
+                e.currentTarget.blur();
+                onFocusCanvas();
               }}
-              className="rounded border border-white/15 bg-slate-900 px-1.5 py-1 text-xs text-slate-100 disabled:cursor-not-allowed disabled:opacity-45"
+              className="rounded border border-white/15 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-100 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <option value="kaan">KAAN</option>
               <option value="kizilelma">KIZILELMA</option>
@@ -94,10 +105,11 @@ export function ControlDock({
               aria-label="Kontrol Modu"
               value={hud.entity}
               onChange={(e) => {
-                e.currentTarget.blur();
                 onSetEntity(e.target.value as ControlEntity);
+                e.currentTarget.blur();
+                onFocusCanvas();
               }}
-              className="rounded border border-white/15 bg-slate-900 px-1.5 py-1 text-xs text-slate-100"
+              className="rounded border border-white/15 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-100"
             >
               <option value="aircraft">Kokpit/Uçak</option>
               <option value="gcs">YKİ Konteyner</option>
@@ -108,7 +120,7 @@ export function ControlDock({
           </div>
 
           {/* Camera */}
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
             {(
               [
                 { id: 'chase', label: 'Takip' },
@@ -124,8 +136,9 @@ export function ControlDock({
                 onClick={(e) => {
                   e.currentTarget.blur();
                   onSetCamera(cam.id);
+                  onFocusCanvas();
                 }}
-                className={`rounded px-2 py-1 text-xs transition-colors whitespace-nowrap ${
+                className={`whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] transition-colors ${
                   hud.cameraMode === cam.id
                     ? 'bg-slate-100 font-semibold text-slate-950'
                     : 'bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -136,7 +149,7 @@ export function ControlDock({
             ))}
           </div>
 
-          {/* Systems + Lock / Missile */}
+          {/* Systems */}
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -144,8 +157,9 @@ export function ControlDock({
               onClick={(e) => {
                 e.currentTarget.blur();
                 onToggleGear();
+                onFocusCanvas();
               }}
-              className={`rounded border px-1.5 py-1 text-xs whitespace-nowrap ${
+              className={`whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] ${
                 hud.gearDown
                   ? 'border-emerald-500/60 bg-emerald-950/60 text-emerald-300'
                   : 'border-white/15 bg-slate-900 text-slate-300'
@@ -159,8 +173,9 @@ export function ControlDock({
               onClick={(e) => {
                 e.currentTarget.blur();
                 onToggleCanopy();
+                onFocusCanvas();
               }}
-              className={`rounded border px-1.5 py-1 text-xs whitespace-nowrap ${
+              className={`whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] ${
                 hud.canopyOpen
                   ? 'border-amber-500/60 bg-amber-950/60 text-amber-300'
                   : 'border-white/15 bg-slate-900 text-slate-300'
@@ -174,8 +189,9 @@ export function ControlDock({
               onClick={(e) => {
                 e.currentTarget.blur();
                 onToggleFlaps();
+                onFocusCanvas();
               }}
-              className={`rounded border px-1.5 py-1 text-xs whitespace-nowrap ${
+              className={`whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] ${
                 hud.flapsOn
                   ? 'border-sky-500/60 bg-sky-950/60 text-sky-300'
                   : 'border-white/15 bg-slate-900 text-slate-300'
@@ -183,14 +199,32 @@ export function ControlDock({
             >
               Flap [H]
             </button>
+          </div>
+
+          {/* Combat: Weapon Switch, Lock, Missile, Flare */}
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onSwitchWeapon();
+                onFocusCanvas();
+              }}
+              title="Silah Yükü Değiştir [Q]"
+              className="whitespace-nowrap rounded border border-sky-400/50 bg-sky-950/60 px-1.5 py-0.5 text-[11px] font-medium text-sky-200 hover:bg-sky-900/70"
+            >
+              {activeWeaponLabel} [Q]
+            </button>
             <button
               type="button"
               tabIndex={-1}
               onClick={(e) => {
                 e.currentTarget.blur();
                 onLockTarget();
+                onFocusCanvas();
               }}
-              className={`inline-flex items-center gap-1 rounded border px-1.5 py-1 text-xs whitespace-nowrap ${
+              className={`inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] ${
                 hud.lockReady
                   ? 'border-rose-500 bg-rose-950/80 text-rose-200'
                   : 'border-amber-500/40 bg-slate-900 text-amber-300'
@@ -205,16 +239,31 @@ export function ControlDock({
               onClick={(e) => {
                 e.currentTarget.blur();
                 onFireMissile();
+                onFocusCanvas();
               }}
-              className="rounded border border-rose-500/70 bg-rose-900/60 px-2 py-1 text-xs font-semibold text-rose-100 hover:bg-rose-800 whitespace-nowrap"
+              className="whitespace-nowrap rounded border border-rose-500/70 bg-rose-900/70 px-1.5 py-0.5 text-[11px] font-semibold text-rose-100 hover:bg-rose-800"
             >
               Füze [Space]
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onLaunchFlares();
+                onFocusCanvas();
+              }}
+              title="Flare Karşı Tedbir [X]"
+              className="inline-flex items-center gap-0.5 whitespace-nowrap rounded border border-orange-400/50 bg-orange-950/60 px-1.5 py-0.5 text-[11px] font-medium text-orange-200 hover:bg-orange-900/70"
+            >
+              <Flame className="h-3 w-3" />
+              <span className="hud-num">Flare {hud.flaresCount} [X]</span>
             </button>
           </div>
 
           {/* Throttle & Rewind */}
-          <div className="flex items-center gap-1.5">
-            <label htmlFor="thr-slider" className="text-[11px] text-slate-400">
+          <div className="flex items-center gap-1">
+            <label htmlFor="thr-slider" className="text-[10px] text-slate-400">
               Gaz
             </label>
             <input
@@ -224,31 +273,43 @@ export function ControlDock({
               max={100}
               value={hud.throttlePct}
               onChange={(e) => onSetThrottle(Number(e.target.value) / 100)}
-              className="avi-slider w-16"
+              onPointerUp={(e) => {
+                e.currentTarget.blur();
+                onFocusCanvas();
+              }}
+              onKeyUp={(e) => {
+                e.currentTarget.blur();
+                onFocusCanvas();
+              }}
+              className="avi-slider w-14"
             />
             <button
               type="button"
               tabIndex={-1}
               onPointerDown={() => onRewindHold(true)}
-              onPointerUp={() => onRewindHold(false)}
+              onPointerUp={() => {
+                onRewindHold(false);
+                onFocusCanvas();
+              }}
               onPointerLeave={() => onRewindHold(false)}
-              className="inline-flex items-center gap-1 rounded border border-amber-500/50 bg-amber-950/50 px-2 py-1 text-xs font-medium text-amber-300 hover:bg-amber-900/60 whitespace-nowrap"
+              className="inline-flex items-center gap-0.5 whitespace-nowrap rounded border border-amber-500/50 bg-amber-950/50 px-1.5 py-0.5 text-[11px] font-medium text-amber-300 hover:bg-amber-900/60"
             >
-              <Undo2 className="h-3.5 w-3.5" />
+              <Undo2 className="h-3 w-3" />
               <span>[Z]</span>
             </button>
           </div>
 
-          {/* Weather, Time, All 4 Airports & Optimization */}
+          {/* Weather, Time, Location & Optimization */}
           <div className="flex items-center gap-1">
             <select
               aria-label="Hava Durumu"
               value={hud.weather}
               onChange={(e) => {
-                e.currentTarget.blur();
                 onSetWeather(e.target.value as WeatherMode);
+                e.currentTarget.blur();
+                onFocusCanvas();
               }}
-              className="rounded border border-white/15 bg-slate-900 px-1.5 py-1 text-xs text-slate-100"
+              className="rounded border border-white/15 bg-slate-900 px-1 py-0.5 text-[11px] text-slate-100"
             >
               <option value="clear">Açık</option>
               <option value="fog">Sisli</option>
@@ -260,10 +321,11 @@ export function ControlDock({
               aria-label="Saat / Gece Gündüz"
               value={hud.timeOfDay}
               onChange={(e) => {
-                e.currentTarget.blur();
                 onSetTimeOfDay(e.target.value as TimeOfDayMode);
+                e.currentTarget.blur();
+                onFocusCanvas();
               }}
-              className="rounded border border-white/15 bg-slate-900 px-1.5 py-1 text-xs text-slate-100"
+              className="rounded border border-white/15 bg-slate-900 px-1 py-0.5 text-[11px] text-slate-100"
             >
               <option value="day">Gündüz</option>
               <option value="sunset">Gün Batımı</option>
@@ -279,7 +341,15 @@ export function ControlDock({
               step={0.25}
               value={hud.clockHours}
               onChange={(e) => onSetClockHours(Number(e.target.value))}
-              className="avi-slider w-12 hidden xl:block"
+              onPointerUp={(e) => {
+                e.currentTarget.blur();
+                onFocusCanvas();
+              }}
+              onKeyUp={(e) => {
+                e.currentTarget.blur();
+                onFocusCanvas();
+              }}
+              className="avi-slider hidden w-11 lg:block"
             />
 
             <select
@@ -289,8 +359,9 @@ export function ControlDock({
                 if (e.target.value) onTeleport(e.target.value);
                 e.target.value = '';
                 e.currentTarget.blur();
+                onFocusCanvas();
               }}
-              className="rounded border border-white/15 bg-slate-900 px-1.5 py-1 text-xs text-slate-100"
+              className="rounded border border-white/15 bg-slate-900 px-1 py-0.5 text-[11px] text-slate-100"
             >
               <option value="" disabled>
                 Konum…
@@ -309,10 +380,11 @@ export function ControlDock({
               aria-label="Grafik Optimizasyonu"
               value={hud.graphicsPreset}
               onChange={(e) => {
-                e.currentTarget.blur();
                 onSetGraphics(e.target.value as GraphicsPreset);
+                e.currentTarget.blur();
+                onFocusCanvas();
               }}
-              className="rounded border border-white/15 bg-slate-900 px-1.5 py-1 text-xs text-slate-100"
+              className="rounded border border-white/15 bg-slate-900 px-1 py-0.5 text-[11px] text-slate-100"
             >
               <option value="auto">Oto</option>
               <option value="hd620">HD 620</option>
