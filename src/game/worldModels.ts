@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { fbm2d } from './proceduralNoise';
 import { AIRBASE, AIRPORTS, CARRIER, CARRIER_GCS_POS, HIGHWAYS, carrierDeckAt, isOnHighway, terrainHeightAt } from './worldMath';
 import type { TextureLibrary } from './textures';
 
@@ -28,6 +30,8 @@ export function buildTcgAnadolu(textures: TextureLibrary, lowSpec = false): Carr
   });
   const navalGrayMat = new THREE.MeshStandardMaterial({
     color: 0x8b949c,
+    normalMap: lowSpec ? null : textures.metalCorrugatedNormal,
+    normalScale: new THREE.Vector2(0.26, 0.26),
     roughness: 0.68,
     metalness: 0.25,
   });
@@ -43,10 +47,13 @@ export function buildTcgAnadolu(textures: TextureLibrary, lowSpec = false): Carr
   });
   const deckMat = new THREE.MeshStandardMaterial({
     map: textures.carrierDeck,
-    bumpMap: lowSpec ? null : textures.carrierDeckBump,
-    bumpScale: 0.04,
+    normalMap: lowSpec ? null : textures.carrierDeckNormal,
+    normalScale: new THREE.Vector2(0.65, 0.65),
+    roughnessMap: lowSpec ? null : textures.carrierDeckRoughness,
+    aoMap: lowSpec ? null : textures.carrierDeckAo,
+    aoMapIntensity: 0.65,
     color: 0xffffff,
-    roughness: 0.86,
+    roughness: 0.88,
     metalness: 0.08,
   });
   const glassMat = new THREE.MeshStandardMaterial({
@@ -98,6 +105,7 @@ export function buildTcgAnadolu(textures: TextureLibrary, lowSpec = false): Carr
   const hullGeo = new THREE.BufferGeometry();
   hullGeo.setAttribute('position', new THREE.Float32BufferAttribute(hPos, 3));
   hullGeo.setAttribute('uv', new THREE.Float32BufferAttribute(hUvs, 2));
+  hullGeo.setAttribute('uv2', new THREE.Float32BufferAttribute(hUvs, 2));
   hullGeo.setIndex(hIdx);
   hullGeo.computeVertexNormals();
   const hullMesh = new THREE.Mesh(hullGeo, navalGrayMat);
@@ -144,6 +152,7 @@ export function buildTcgAnadolu(textures: TextureLibrary, lowSpec = false): Carr
   const deckGeo = new THREE.BufferGeometry();
   deckGeo.setAttribute('position', new THREE.Float32BufferAttribute(deckPos, 3));
   deckGeo.setAttribute('uv', new THREE.Float32BufferAttribute(deckUvs, 2));
+  deckGeo.setAttribute('uv2', new THREE.Float32BufferAttribute(deckUvs, 2));
   deckGeo.setIndex(deckIdx);
   deckGeo.computeVertexNormals();
   const deckMesh = new THREE.Mesh(deckGeo, deckMat);
@@ -436,6 +445,8 @@ export function buildTerrainAndAirbase(textures: TextureLibrary, lowSpec: boolea
   geo.rotateX(-Math.PI / 2);
 
   const pos = geo.attributes.position as THREE.BufferAttribute;
+  const gridCols = segs + 1;
+  const gridHeights = new Float32Array(gridCols * gridCols);
   const colors = new Float32Array(pos.count * 3);
   const cSand = new THREE.Color('#c2ad83');
   const cGrass = new THREE.Color('#425e33');
@@ -459,6 +470,7 @@ export function buildTerrainAndAirbase(textures: TextureLibrary, lowSpec: boolea
       h = Math.min(h, apPlateau.elevation - 0.25);
     }
     pos.setY(i, h);
+    gridHeights[i] = h;
 
     if (h < -2) tmp.set('#0e1c2a');
     else if (h < 5) tmp.copy(cSand).lerp(cGrass, Math.max(0, h / 5));
@@ -472,23 +484,85 @@ export function buildTerrainAndAirbase(textures: TextureLibrary, lowSpec: boolea
     colors[i * 3 + 2] = tmp.b;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute('uv2', geo.attributes.uv);
   geo.computeVertexNormals();
+
+  // Sample exact bilinear surface height of the rendered terrain mesh so trees & boulders never hover above coarse 125m triangles
+  const sampleTerrainMeshHeight = (wx: number, wz: number): number => {
+    const gx = THREE.MathUtils.clamp(((wx + size * 0.5) / size) * segs, 0, segs - 0.001);
+    const gz = THREE.MathUtils.clamp(((wz + size * 0.5) / size) * segs, 0, segs - 0.001);
+    const ix = Math.floor(gx);
+    const iz = Math.floor(gz);
+    const fx = gx - ix;
+    const fz = gz - iz;
+    const h00 = gridHeights[iz * gridCols + ix];
+    const h10 = gridHeights[iz * gridCols + ix + 1];
+    const h01 = gridHeights[(iz + 1) * gridCols + ix];
+    const h11 = gridHeights[(iz + 1) * gridCols + ix + 1];
+    if (fx + fz <= 1) {
+      return h00 + fx * (h10 - h00) + fz * (h01 - h00);
+    }
+    return h11 + (1 - fx) * (h01 - h11) + (1 - fz) * (h10 - h11);
+  };
 
   const terrainMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.92,
+    normalMap: lowSpec ? null : textures.terrainNormal,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughnessMap: lowSpec ? null : textures.terrainRoughness,
+    aoMap: lowSpec ? null : textures.terrainAo,
+    aoMapIntensity: 0.78,
+    displacementMap: lowSpec ? null : textures.terrainDisplacement,
+    displacementScale: lowSpec ? 0 : 4.2,
+    displacementBias: lowSpec ? 0 : -0.4,
+    roughness: 0.94,
     metalness: 0.04,
   });
+  if (!lowSpec) {
+    terrainMat.onBeforeCompile = (shader) => {
+      // Mask GPU displacement strictly above y = 26m so airbase plateau (20m), highways (20m), and coasts stay 100% flat!
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <displacementmap_vertex>',
+        `float _rockMask = smoothstep(26.0, 58.0, position.y);
+#ifdef USE_DISPLACEMENTMAP
+\ttransformed += normalize( objectNormal ) * _rockMask * ( texture2D( displacementMap, vDisplacementMapUv ).x * displacementScale + displacementBias );
+#endif`,
+      );
+    };
+  }
   const terrainMesh = new THREE.Mesh(geo, terrainMat);
   terrainMesh.receiveShadow = true;
   group.add(terrainMesh);
 
   // 2. ONE Huge, Detailed Paved Airbase (Ege Ana Hava Üssü) — cleanly elevated above terrain!
   const ap = AIRPORTS[0];
-  const apronMat = new THREE.MeshStandardMaterial({ color: 0x3b4248, roughness: 0.9, metalness: 0.05 });
+  const apronMat = new THREE.MeshStandardMaterial({
+    color: 0x3b4248,
+    normalMap: lowSpec ? null : textures.runwayNormal,
+    normalScale: new THREE.Vector2(0.42, 0.42),
+    roughness: 0.9,
+    metalness: 0.05,
+  });
   const taxiMat = new THREE.MeshStandardMaterial({ color: 0x2f353b, roughness: 0.88, metalness: 0.04 });
-  const runwayMat = new THREE.MeshStandardMaterial({ map: textures.runwayAsphalt, color: 0xffffff, roughness: 0.85 });
-  const hangarMat = new THREE.MeshStandardMaterial({ color: 0x5c646d, roughness: 0.68, metalness: 0.35 });
+  const runwayMat = new THREE.MeshStandardMaterial({
+    map: textures.runwayAsphalt,
+    normalMap: lowSpec ? null : textures.runwayNormal,
+    normalScale: new THREE.Vector2(0.7, 0.7),
+    roughnessMap: lowSpec ? null : textures.runwayRoughness,
+    aoMap: lowSpec ? null : textures.runwayAo,
+    aoMapIntensity: 0.6,
+    color: 0xffffff,
+    roughness: 0.88,
+  });
+  const hangarMat = new THREE.MeshStandardMaterial({
+    color: 0x5c646d,
+    normalMap: lowSpec ? null : textures.metalCorrugatedNormal,
+    normalScale: new THREE.Vector2(0.7, 0.7),
+    aoMap: lowSpec ? null : textures.metalCorrugatedAo,
+    aoMapIntensity: 0.65,
+    roughness: 0.66,
+    metalness: 0.36,
+  });
   const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x252c35, roughness: 0.45, metalness: 0.72 });
   const concreteMat = new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.92 });
   const yellowLineMat = new THREE.MeshBasicMaterial({ color: 0xeab308 });
@@ -507,11 +581,38 @@ export function buildTerrainAndAirbase(textures: TextureLibrary, lowSpec: boolea
   group.add(apronSlab);
 
   // Main Runway (1120m x 56m) + approach light bars
-  const runway = new THREE.Mesh(new THREE.PlaneGeometry(ap.runwayWidth, ap.runwayLength), runwayMat);
+  const runwayGeo = new THREE.PlaneGeometry(ap.runwayWidth, ap.runwayLength);
+  runwayGeo.setAttribute('uv2', runwayGeo.attributes.uv);
+  const runway = new THREE.Mesh(runwayGeo, runwayMat);
   runway.rotation.x = -Math.PI / 2;
   runway.position.set(ap.x, ap.elevation + 0.18, ap.z);
   runway.receiveShadow = true;
   group.add(runway);
+
+  // Instanced Runway Edge Lights along both runway shoulders (56 instances, 2 draw calls)
+  const rwySteps = 28;
+  const rwyEdgeCount = rwySteps * 2;
+  const edgeBaseGeo = new THREE.CylinderGeometry(0.16, 0.22, 0.36, 6);
+  edgeBaseGeo.translate(0, 0.18, 0);
+  const edgeBulbGeo = new THREE.SphereGeometry(0.18, 6, 6);
+  edgeBulbGeo.translate(0, 0.42, 0);
+  const edgeBases = new THREE.InstancedMesh(edgeBaseGeo, darkSteelMat, rwyEdgeCount);
+  const edgeBulbs = new THREE.InstancedMesh(edgeBulbGeo, lampGlowMat, rwyEdgeCount);
+  const edgeObj = new THREE.Object3D();
+  let edgeIdx = 0;
+  for (let s = 0; s < rwySteps; s++) {
+    const lz = ap.z - ap.runwayLength * 0.48 + (s / (rwySteps - 1)) * (ap.runwayLength * 0.96);
+    for (const side of [-1, 1] as const) {
+      edgeObj.position.set(ap.x + side * (ap.runwayWidth * 0.5 + 1.4), ap.elevation + 0.14, lz);
+      edgeObj.updateMatrix();
+      edgeBases.setMatrixAt(edgeIdx, edgeObj.matrix);
+      edgeBulbs.setMatrixAt(edgeIdx, edgeObj.matrix);
+      edgeIdx++;
+    }
+  }
+  edgeBases.computeBoundingSphere();
+  edgeBulbs.computeBoundingSphere();
+  group.add(edgeBases, edgeBulbs);
 
   // Approach lighting poles at both ends of runway
   for (const endDir of [-1, 1] as const) {
@@ -554,12 +655,19 @@ export function buildTerrainAndAirbase(textures: TextureLibrary, lowSpec: boolea
   const hz = AIRBASE.hangarPos.z;
   const hangarFloor = new THREE.Mesh(new THREE.BoxGeometry(58, 0.3, 76), concreteMat);
   hangarFloor.position.set(hx, ap.elevation + 0.15, hz);
+  hangarFloor.receiveShadow = true;
   const hWallBack = new THREE.Mesh(new THREE.BoxGeometry(1.4, 16, 76), hangarMat);
   hWallBack.position.set(hx - 28.3, ap.elevation + 8, hz);
+  hWallBack.castShadow = true;
+  hWallBack.receiveShadow = true;
   const hWallN = new THREE.Mesh(new THREE.BoxGeometry(58, 16, 1.4), hangarMat);
   hWallN.position.set(hx, ap.elevation + 8, hz - 37.3);
+  hWallN.castShadow = true;
+  hWallN.receiveShadow = true;
   const hWallS = new THREE.Mesh(new THREE.BoxGeometry(58, 16, 1.4), hangarMat);
   hWallS.position.set(hx, ap.elevation + 8, hz + 37.3);
+  hWallS.castShadow = true;
+  hWallS.receiveShadow = true;
   const hRoofArch = new THREE.Mesh(
     new THREE.CylinderGeometry(38, 38, 59, 18, 1, false, 0, Math.PI),
     hangarMat,
@@ -568,6 +676,7 @@ export function buildTerrainAndAirbase(textures: TextureLibrary, lowSpec: boolea
   hRoofArch.rotation.y = Math.PI / 2;
   hRoofArch.scale.set(1, 0.36, 1);
   hRoofArch.position.set(hx, ap.elevation + 15.8, hz);
+  hRoofArch.castShadow = true;
   const hDoorFrameTop = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.4, 76), darkSteelMat);
   hDoorFrameTop.position.set(hx + 28.2, ap.elevation + 15.2, hz);
   const hLightStrip = new THREE.Mesh(new THREE.BoxGeometry(46, 0.4, 1.6), lampGlowMat);
@@ -581,6 +690,8 @@ export function buildTerrainAndAirbase(textures: TextureLibrary, lowSpec: boolea
   // Secondary Shelter Hangar beside main hangar
   const h2 = new THREE.Mesh(new THREE.BoxGeometry(36, 13, 46), hangarMat);
   h2.position.set(hx - 4, ap.elevation + 6.5, hz - 115);
+  h2.castShadow = true;
+  h2.receiveShadow = true;
   const h2Door = new THREE.Mesh(new THREE.BoxGeometry(1.0, 10, 32), darkSteelMat);
   h2Door.position.set(hx + 14.2, ap.elevation + 5, hz - 115);
   group.add(h2, h2Door);
@@ -590,12 +701,16 @@ export function buildTerrainAndAirbase(textures: TextureLibrary, lowSpec: boolea
   const tz = AIRBASE.towerPos.z;
   const terminal = new THREE.Mesh(new THREE.BoxGeometry(28, 8.5, 58), concreteMat);
   terminal.position.set(tx - 6, ap.elevation + 4.25, tz + 36);
+  terminal.castShadow = true;
+  terminal.receiveShadow = true;
   const termGlass = new THREE.Mesh(new THREE.BoxGeometry(0.6, 4.2, 48), towerCabMat);
   termGlass.position.set(tx + 8.1, ap.elevation + 4.6, tz + 36);
   const towerShaft = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 5.4, 34, 8), towerShaftMat);
   towerShaft.position.set(tx, ap.elevation + 17, tz);
+  towerShaft.castShadow = true;
   const towerCab = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 5.0, 6.2, 8), towerCabMat);
   towerCab.position.set(tx, ap.elevation + 35, tz);
+  towerCab.castShadow = true;
   const towerCap = new THREE.Mesh(new THREE.CylinderGeometry(7.6, 7.6, 1.3, 8), hangarMat);
   towerCap.position.set(tx, ap.elevation + 38.5, tz);
   const beacon = new THREE.Mesh(new THREE.SphereGeometry(1.2, 8, 8), beaconMat);
@@ -702,21 +817,26 @@ export function buildTerrainAndAirbase(textures: TextureLibrary, lowSpec: boolea
     group.add(poles, lamps);
   }
 
-  // 4. Instanced Pine Trees with trunks deeply seated on flat/gentle hills (zero floating trees!)
-  const treeCount = lowSpec ? 220 : 380;
-  const trunkGeo = new THREE.CylinderGeometry(0.65, 1.0, 7.5, 6);
+  // 4. Instanced 2-Tier Pine Trees with trunks deeply seated on flat/gentle hills (zero floating trees!)
+  const treeCount = lowSpec ? 240 : 400;
+  const trunkGeo = new THREE.CylinderGeometry(0.62, 1.0, 7.5, 6);
   trunkGeo.translate(0, 2.2, 0);
-  const coneGeo = new THREE.ConeGeometry(5.2, 17, 6);
-  coneGeo.translate(0, 11.5, 0);
+  const tier1 = new THREE.ConeGeometry(5.2, 12.5, 7);
+  tier1.translate(0, 9.2, 0);
+  const tier2 = new THREE.ConeGeometry(3.9, 10.2, 7);
+  tier2.translate(0, 14.6, 0);
+  const coneGeo = mergeGeometries([tier1, tier2], false) ?? tier1;
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3621, roughness: 0.95 });
   const treeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
   const trees = new THREE.InstancedMesh(coneGeo, treeMat, treeCount);
+  trunks.castShadow = true;
+  trees.castShadow = true;
   const dummy = new THREE.Object3D();
   const cTree = new THREE.Color();
 
   let placed = 0;
-  for (let i = 0; i < 4200 && placed < treeCount; i++) {
+  for (let i = 0; i < 4500 && placed < treeCount; i++) {
     const txPos = -3800 + ((i * 613) % 8600);
     const tzPos = -4000 + ((i * 887) % 8000);
     if (
@@ -728,19 +848,17 @@ export function buildTerrainAndAirbase(textures: TextureLibrary, lowSpec: boolea
       continue;
     }
     if (isOnHighway(txPos, tzPos)) continue;
-    const th = terrainHeightAt(txPos, tzPos);
+    const th = sampleTerrainMeshHeight(txPos, tzPos);
     if (th < 14 || th > 105) continue;
-    // Skip steep slopes so no tree ever hangs off a cliff edge!
     const hMax = Math.max(
-      Math.abs(terrainHeightAt(txPos + 14, tzPos) - th),
-      Math.abs(terrainHeightAt(txPos - 14, tzPos) - th),
-      Math.abs(terrainHeightAt(txPos, tzPos + 14) - th),
-      Math.abs(terrainHeightAt(txPos, tzPos - 14) - th),
+      Math.abs(sampleTerrainMeshHeight(txPos + 14, tzPos) - th),
+      Math.abs(sampleTerrainMeshHeight(txPos - 14, tzPos) - th),
+      Math.abs(sampleTerrainMeshHeight(txPos, tzPos + 14) - th),
+      Math.abs(sampleTerrainMeshHeight(txPos, tzPos - 14) - th),
     );
     if (hMax > 3.6) continue;
-    const sc = 0.72 + ((i * 29) % 10) * 0.1;
-    // Sink base cleanly -2.4m into terrain so low-spec triangle interpolation never exposes a gap
-    dummy.position.set(txPos, th - 2.4, tzPos);
+    const sc = 0.75 + ((i * 29) % 10) * 0.1;
+    dummy.position.set(txPos, th - 2.6, tzPos);
     dummy.scale.set(sc, sc * (0.9 + (i % 4) * 0.12), sc);
     dummy.rotation.y = (i * 1.1) % (Math.PI * 2);
     dummy.updateMatrix();
@@ -755,6 +873,74 @@ export function buildTerrainAndAirbase(textures: TextureLibrary, lowSpec: boolea
   trunks.computeBoundingSphere();
   trees.computeBoundingSphere();
   group.add(trunks, trees);
+
+  // 5. Instanced Procedurally Sculpted Coastal & Mountain Boulders (fBM rock displacement + Normal + AO!)
+  const rockCount = lowSpec ? 110 : 210;
+  const rockGeo = new THREE.IcosahedronGeometry(2.6, 1);
+  const rPos = rockGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < rPos.count; i++) {
+    const vx = rPos.getX(i);
+    const vy = rPos.getY(i);
+    const vz = rPos.getZ(i);
+    const disp = 0.76 + fbm2d(vx * 0.55 + 4.1, vz * 0.55 + vy * 0.35, 3) * 0.54;
+    rPos.setXYZ(i, vx * disp * 1.25, vy * disp * 0.82, vz * disp * 1.15);
+  }
+  rPos.needsUpdate = true;
+  if (rockGeo.attributes.uv) {
+    rockGeo.setAttribute('uv2', rockGeo.attributes.uv);
+  }
+  rockGeo.computeVertexNormals();
+
+  const rockMat = new THREE.MeshStandardMaterial({
+    map: textures.rockAlbedo,
+    normalMap: lowSpec ? null : textures.rockNormal,
+    normalScale: new THREE.Vector2(1.1, 1.1),
+    aoMap: lowSpec ? null : textures.rockAo,
+    aoMapIntensity: 0.75,
+    color: 0xffffff,
+    roughness: 0.92,
+    metalness: 0.05,
+  });
+  const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
+  rocks.castShadow = true;
+  rocks.receiveShadow = true;
+
+  let rockPlaced = 0;
+  const cBoulder = new THREE.Color();
+  for (let i = 0; i < 3600 && rockPlaced < rockCount; i++) {
+    const rxPos = -3600 + ((i * 757) % 8200);
+    const rzPos = -3800 + ((i * 941) % 7600);
+    if (
+      rxPos > ap.apronMinX - 140 &&
+      rxPos < ap.apronMaxX + 140 &&
+      rzPos > ap.apronMinZ - 140 &&
+      rzPos < ap.apronMaxZ + 140
+    ) {
+      continue;
+    }
+    if (isOnHighway(rxPos, rzPos)) continue;
+    const rh = sampleTerrainMeshHeight(rxPos, rzPos);
+    if (rh < 2.5 || rh > 185) continue;
+    const rSlope = Math.max(
+      Math.abs(sampleTerrainMeshHeight(rxPos + 10, rzPos) - rh),
+      Math.abs(sampleTerrainMeshHeight(rxPos - 10, rzPos) - rh),
+      Math.abs(sampleTerrainMeshHeight(rxPos, rzPos + 10) - rh),
+      Math.abs(sampleTerrainMeshHeight(rxPos, rzPos - 10) - rh),
+    );
+    if (rSlope > 3.8) continue;
+    const sc = 0.8 + ((i * 19) % 12) * 0.2;
+    dummy.position.set(rxPos, rh - 1.65 * sc, rzPos);
+    dummy.scale.set(sc * (0.9 + (i % 3) * 0.25), sc * 0.78, sc);
+    dummy.rotation.set(((i * 0.4) % 0.6) - 0.3, (i * 1.7) % (Math.PI * 2), ((i * 0.3) % 0.5) - 0.25);
+    dummy.updateMatrix();
+    rocks.setMatrixAt(rockPlaced, dummy.matrix);
+    cBoulder.setHSL(0.09 + (i % 4) * 0.01, 0.12, 0.54 + (i % 5) * 0.07);
+    rocks.setColorAt(rockPlaced, cBoulder);
+    rockPlaced++;
+  }
+  rocks.count = rockPlaced;
+  rocks.computeBoundingSphere();
+  group.add(rocks);
 
   return group;
 }
@@ -776,6 +962,10 @@ export function buildContainerComplex(textures: TextureLibrary): ContainerComple
 
   const wallMat = new THREE.MeshStandardMaterial({
     map: textures.containerWall,
+    normalMap: textures.metalCorrugatedNormal,
+    normalScale: new THREE.Vector2(0.75, 0.75),
+    aoMap: textures.metalCorrugatedAo,
+    aoMapIntensity: 0.6,
     color: 0xffffff,
     roughness: 0.72,
     metalness: 0.3,
@@ -1113,56 +1303,241 @@ export interface PilotRig {
   rightLeg: THREE.Object3D;
   leftArm: THREE.Object3D;
   rightArm: THREE.Object3D;
+  mixer: THREE.AnimationMixer;
+  updateAnimation: (dt: number, speedNorm: number) => void;
 }
 
 /**
- * Articulated Turkish fighter pilot figure for walking on TCG Anadolu / airbase apron.
+ * Helper to tag a static BufferGeometry part with a rigid bone index for SkinnedMesh binding.
+ */
+function tagBoneGeometry(geo: THREE.BufferGeometry, boneIndex: number): THREE.BufferGeometry {
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  const count = g.attributes.position.count;
+  const skinIndices = new Uint16Array(count * 4);
+  const skinWeights = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    skinIndices[i * 4] = boneIndex;
+    skinWeights[i * 4] = 1;
+  }
+  g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
+  g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
+  return g;
+}
+
+/**
+ * Genuine Skeletal-Animated Turkish Fighter Pilot (THREE.SkinnedMesh + THREE.Skeleton + THREE.AnimationMixer).
  */
 export function buildPilotModel(): PilotRig {
   const root = new THREE.Group();
-  const suit = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.85 });
-  const vest = new THREE.MeshStandardMaterial({ color: 0x2c343d, roughness: 0.75 });
-  const helmetMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25, metalness: 0.2 });
+  root.name = 'PILOT_SKINNED_RIG';
+
+  const suitMat = new THREE.MeshStandardMaterial({ color: 0x3b4d3b, roughness: 0.82, metalness: 0.08 });
+  const vestMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.68, metalness: 0.18 });
+  const bootMat = new THREE.MeshStandardMaterial({ color: 0x16191d, roughness: 0.9, metalness: 0.05 });
+  const helmetMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.22, metalness: 0.25 });
   const visorMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.08, metalness: 0.92 });
 
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.21, 0.44, 6, 10), suit);
-  torso.position.y = 1.18;
-  const harness = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.48, 0.34), vest);
-  harness.position.y = 1.2;
+  // 1. Hierarchical Bone Skeleton
+  const rootBone = new THREE.Bone();
+  rootBone.name = 'root';
 
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 12), helmetMat);
-  head.position.y = 1.66;
+  const pelvis = new THREE.Bone();
+  pelvis.name = 'pelvis';
+  pelvis.position.set(0, 0.88, 0);
+  rootBone.add(pelvis);
+
+  const spine = new THREE.Bone();
+  spine.name = 'spine';
+  spine.position.set(0, 0.22, 0);
+  pelvis.add(spine);
+
+  const chest = new THREE.Bone();
+  chest.name = 'chest';
+  chest.position.set(0, 0.28, 0);
+  spine.add(chest);
+
+  const head = new THREE.Bone();
+  head.name = 'head';
+  head.position.set(0, 0.26, 0);
+  chest.add(head);
+
+  const thighL = new THREE.Bone();
+  thighL.name = 'thighL';
+  thighL.position.set(0.115, -0.02, 0);
+  pelvis.add(thighL);
+
+  const shinL = new THREE.Bone();
+  shinL.name = 'shinL';
+  shinL.position.set(0, -0.4, 0);
+  thighL.add(shinL);
+
+  const thighR = new THREE.Bone();
+  thighR.name = 'thighR';
+  thighR.position.set(-0.115, -0.02, 0);
+  pelvis.add(thighR);
+
+  const shinR = new THREE.Bone();
+  shinR.name = 'shinR';
+  shinR.position.set(0, -0.4, 0);
+  thighR.add(shinR);
+
+  const armL = new THREE.Bone();
+  armL.name = 'armL';
+  armL.position.set(0.255, 0.02, 0);
+  chest.add(armL);
+
+  const forearmL = new THREE.Bone();
+  forearmL.name = 'forearmL';
+  forearmL.position.set(0, -0.26, 0);
+  armL.add(forearmL);
+
+  const armR = new THREE.Bone();
+  armR.name = 'armR';
+  armR.position.set(-0.255, 0.02, 0);
+  chest.add(armR);
+
+  const forearmR = new THREE.Bone();
+  forearmR.name = 'forearmR';
+  forearmR.position.set(0, -0.26, 0);
+  armR.add(forearmR);
+
+  const bones = [
+    rootBone, // 0
+    pelvis, // 1
+    spine, // 2
+    chest, // 3
+    head, // 4
+    thighL, // 5
+    shinL, // 6
+    thighR, // 7
+    shinR, // 8
+    armL, // 9
+    forearmL, // 10
+    armR, // 11
+    forearmR, // 12
+  ];
+
+  // 2. Sculpted Bind-Pose Body Parts Merged into a Single SkinnedMesh
+  const mkPart = (geo: THREE.BufferGeometry, tx: number, ty: number, tz: number, boneIdx: number) => {
+    geo.translate(tx, ty, tz);
+    return tagBoneGeometry(geo, boneIdx);
+  };
+  const bodyGeo = mergeGeometries(
+    [
+      mkPart(new THREE.CapsuleGeometry(0.165, 0.14, 4, 10), 0, 0.94, 0, 1), // pelvis
+      mkPart(new THREE.CapsuleGeometry(0.175, 0.22, 4, 10), 0, 1.15, 0, 2), // spine
+      mkPart(new THREE.CapsuleGeometry(0.195, 0.2, 4, 10), 0, 1.36, 0, 3), // chest
+      mkPart(new THREE.CylinderGeometry(0.065, 0.075, 0.14, 8), 0, 1.54, 0, 4), // neck
+      mkPart(new THREE.CapsuleGeometry(0.088, 0.28, 4, 8), 0.115, 0.67, 0, 5), // thighL
+      mkPart(new THREE.CapsuleGeometry(0.076, 0.3, 4, 8), 0.115, 0.27, 0, 6), // shinL
+      mkPart(new THREE.CapsuleGeometry(0.088, 0.28, 4, 8), -0.115, 0.67, 0, 7), // thighR
+      mkPart(new THREE.CapsuleGeometry(0.076, 0.3, 4, 8), -0.115, 0.27, 0, 8), // shinR
+      mkPart(new THREE.CapsuleGeometry(0.065, 0.2, 4, 8), 0.255, 1.28, 0, 9), // armL
+      mkPart(new THREE.CapsuleGeometry(0.056, 0.2, 4, 8), 0.255, 1.0, 0, 10), // forearmL
+      mkPart(new THREE.CapsuleGeometry(0.065, 0.2, 4, 8), -0.255, 1.28, 0, 11), // armR
+      mkPart(new THREE.CapsuleGeometry(0.056, 0.2, 4, 8), -0.255, 1.0, 0, 12), // forearmR
+    ],
+    false,
+  )!;
+
+  const skinnedBody = new THREE.SkinnedMesh(bodyGeo, suitMat);
+  skinnedBody.castShadow = true;
+  skinnedBody.receiveShadow = true;
+  skinnedBody.frustumCulled = false;
+  skinnedBody.add(rootBone);
+  const skeleton = new THREE.Skeleton(bones);
+  skinnedBody.bind(skeleton);
+  root.add(skinnedBody);
+
+  // Attach tactical gear, boots, helmet & tinted visor directly onto skeleton bones
+  const vest = new THREE.Mesh(new THREE.BoxGeometry(0.39, 0.42, 0.32), vestMat);
+  vest.position.set(0, -0.06, 0);
+  vest.castShadow = true;
+  chest.add(vest);
+
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 12), helmetMat);
+  helmet.position.set(0, 0.04, 0);
+  helmet.castShadow = true;
   const visor = new THREE.Mesh(new THREE.SphereGeometry(0.145, 10, 10), visorMat);
-  visor.position.set(0, 1.66, 0.05);
+  visor.position.set(0, 0.04, 0.052);
+  head.add(helmet, visor);
 
-  const legGeo = new THREE.CapsuleGeometry(0.085, 0.62, 4, 8);
-  const leftLeg = new THREE.Group();
-  leftLeg.position.set(0.11, 0.82, 0);
-  const ll = new THREE.Mesh(legGeo, suit);
-  ll.position.y = -0.36;
-  leftLeg.add(ll);
+  const bootGeo = new THREE.BoxGeometry(0.13, 0.12, 0.24);
+  const bootL = new THREE.Mesh(bootGeo, bootMat);
+  bootL.position.set(0, -0.4, 0.04);
+  bootL.castShadow = true;
+  shinL.add(bootL);
+  const bootR = new THREE.Mesh(bootGeo, bootMat);
+  bootR.position.set(0, -0.4, 0.04);
+  bootR.castShadow = true;
+  shinR.add(bootR);
 
-  const rightLeg = new THREE.Group();
-  rightLeg.position.set(-0.11, 0.82, 0);
-  const rl = new THREE.Mesh(legGeo, suit);
-  rl.position.y = -0.36;
-  rightLeg.add(rl);
+  // 3. Procedural Skeletal Keyframe Animation Clips (Idle + Walk Cycle)
+  const qTrack = (boneName: string, times: number[], eulerX: number[], eulerY?: number[]) => {
+    const vals: number[] = [];
+    const q = new THREE.Quaternion();
+    const e = new THREE.Euler(0, 0, 0, 'YXZ');
+    for (let i = 0; i < times.length; i++) {
+      e.set(eulerX[i], eulerY ? eulerY[i] : 0, 0);
+      q.setFromEuler(e);
+      vals.push(q.x, q.y, q.z, q.w);
+    }
+    return new THREE.QuaternionKeyframeTrack(`${boneName}.quaternion`, times, vals);
+  };
 
-  const armGeo = new THREE.CapsuleGeometry(0.065, 0.46, 4, 8);
-  const leftArm = new THREE.Group();
-  leftArm.position.set(0.28, 1.38, 0);
-  const la = new THREE.Mesh(armGeo, suit);
-  la.position.y = -0.26;
-  leftArm.add(la);
+  const idleClip = new THREE.AnimationClip('idle', 2.4, [
+    qTrack('chest', [0, 1.2, 2.4], [0.02, -0.02, 0.02]),
+    qTrack('head', [0, 0.8, 1.6, 2.4], [0, 0.03, -0.02, 0], [0, 0.16, -0.14, 0]),
+    qTrack('armL', [0, 1.2, 2.4], [0.06, 0.03, 0.06]),
+    qTrack('armR', [0, 1.2, 2.4], [0.06, 0.03, 0.06]),
+  ]);
 
-  const rightArm = new THREE.Group();
-  rightArm.position.set(-0.28, 1.38, 0);
-  const ra = new THREE.Mesh(armGeo, suit);
-  ra.position.y = -0.26;
-  rightArm.add(ra);
+  const wt = [0, 0.2, 0.4, 0.6, 0.8];
+  const walkClip = new THREE.AnimationClip('walk', 0.8, [
+    new THREE.VectorKeyframeTrack('pelvis.position', wt, [
+      0, 0.86, 0,
+      0, 0.91, 0,
+      0, 0.86, 0,
+      0, 0.91, 0,
+      0, 0.86, 0,
+    ]),
+    qTrack('spine', wt, [0.05, 0.08, 0.05, 0.08, 0.05], [0.07, 0, -0.07, 0, 0.07]),
+    qTrack('thighL', wt, [0.58, 0.0, -0.52, -0.05, 0.58]),
+    qTrack('shinL', wt, [0.12, 0.55, 0.18, 0.08, 0.12]),
+    qTrack('thighR', wt, [-0.52, -0.05, 0.58, 0.0, -0.52]),
+    qTrack('shinR', wt, [0.18, 0.08, 0.12, 0.55, 0.18]),
+    qTrack('armL', wt, [-0.46, 0.0, 0.42, 0.0, -0.46]),
+    qTrack('forearmL', wt, [-0.35, -0.22, -0.18, -0.28, -0.35]),
+    qTrack('armR', wt, [0.42, 0.0, -0.46, 0.0, 0.42]),
+    qTrack('forearmR', wt, [-0.18, -0.28, -0.35, -0.22, -0.18]),
+  ]);
 
-  root.add(torso, harness, head, visor, leftLeg, rightLeg, leftArm, rightArm);
-  return { root, leftLeg, rightLeg, leftArm, rightArm };
+  const mixer = new THREE.AnimationMixer(skinnedBody);
+  const idleAction = mixer.clipAction(idleClip);
+  const walkAction = mixer.clipAction(walkClip);
+  idleAction.play();
+  walkAction.play();
+  walkAction.setEffectiveWeight(0);
+
+  let walkBlend = 0;
+  const updateAnimation = (dt: number, speedNorm: number) => {
+    const targetBlend = Math.min(1, Math.max(0, speedNorm));
+    walkBlend += (targetBlend - walkBlend) * Math.min(1, dt * 10);
+    idleAction.setEffectiveWeight(1 - walkBlend);
+    walkAction.setEffectiveWeight(walkBlend);
+    walkAction.setEffectiveTimeScale(0.85 + speedNorm * 0.75);
+    mixer.update(dt);
+  };
+
+  return {
+    root,
+    leftLeg: thighL,
+    rightLeg: thighR,
+    leftArm: armL,
+    rightArm: armR,
+    mixer,
+    updateAnimation,
+  };
 }
 
 /**

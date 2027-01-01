@@ -97,6 +97,7 @@ function buildLoftedGeometry(
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('uv2', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -177,6 +178,9 @@ function buildTaperedWing(
     pos.setY(i, (py + thicknessRoot * 0.5) * scaleY * airfoil + dihedralY * frac);
   }
   pos.needsUpdate = true;
+  if (extrude.attributes.uv) {
+    extrude.setAttribute('uv2', extrude.attributes.uv);
+  }
   extrude.computeVertexNormals();
   return extrude;
 }
@@ -344,16 +348,32 @@ export function buildKaanModel(textures: TextureLibrary, lowSpec = false): Aircr
   const root = new THREE.Group();
   root.name = 'TAI_KAAN';
 
-  const bodyMat = new THREE.MeshStandardMaterial({
-    map: textures.kaanTop,
-    bumpMap: lowSpec ? null : textures.kaanBump,
-    bumpScale: 0.025,
-    color: 0xdce5ee,
-    roughness: 0.56,
-    metalness: 0.22,
-  });
+  const bodyMat = lowSpec
+    ? new THREE.MeshStandardMaterial({
+        map: textures.kaanTop,
+        color: 0xdce5ee,
+        roughness: 0.56,
+        metalness: 0.22,
+      })
+    : new THREE.MeshPhysicalMaterial({
+        map: textures.kaanTop,
+        normalMap: textures.kaanNormal,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        roughnessMap: textures.kaanRoughness,
+        aoMap: textures.kaanAo,
+        aoMapIntensity: 0.72,
+        color: 0xe6edf4,
+        roughness: 0.78,
+        metalness: 0.24,
+        clearcoat: 0.36,
+        clearcoatRoughness: 0.38,
+      });
   const darkRamMat = new THREE.MeshStandardMaterial({
     color: 0x2c3641,
+    normalMap: lowSpec ? null : textures.kaanNormal,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    aoMap: lowSpec ? null : textures.kaanAo,
+    aoMapIntensity: 0.45,
     roughness: 0.58,
     metalness: 0.34,
   });
@@ -911,18 +931,33 @@ export function buildKaanModel(textures: TextureLibrary, lowSpec = false): Aircr
  * Faithfully matching the user's dual-view KIZILELMA photo (dark gunmetal, forward canards,
  * canted twin V-tails with white stripes, recessed single nozzle, red-lined gear doors, EO nose pod!).
  */
-export function buildKizilelmaModel(textures: TextureLibrary): AircraftRig {
+export function buildKizilelmaModel(textures: TextureLibrary, lowSpec = false): AircraftRig {
   const root = new THREE.Group();
   root.name = 'BAYKAR_KIZILELMA';
 
-  const bodyMat = new THREE.MeshStandardMaterial({
-    map: textures.kizilelmaSkin,
-    color: 0xffffff,
-    roughness: 0.48,
-    metalness: 0.34,
-  });
+  const bodyMat = lowSpec
+    ? new THREE.MeshStandardMaterial({
+        map: textures.kizilelmaSkin,
+        color: 0xffffff,
+        roughness: 0.48,
+        metalness: 0.34,
+      })
+    : new THREE.MeshPhysicalMaterial({
+        map: textures.kizilelmaSkin,
+        normalMap: textures.kizilelmaNormal,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        aoMap: textures.kizilelmaAo,
+        aoMapIntensity: 0.72,
+        color: 0xffffff,
+        roughness: 0.48,
+        metalness: 0.34,
+        clearcoat: 0.38,
+        clearcoatRoughness: 0.36,
+      });
   const darkMat = new THREE.MeshStandardMaterial({
     color: 0x293038,
+    normalMap: lowSpec ? null : textures.kizilelmaNormal,
+    normalScale: new THREE.Vector2(0.45, 0.45),
     roughness: 0.55,
     metalness: 0.42,
   });

@@ -32,6 +32,7 @@ export interface UserSettings {
   sfxVol: number; // 0..1
   radioVol: number; // 0..1
   fpsCap: 0 | 30 | 60;
+  colorGrading: boolean;
 }
 
 export type MissionId =

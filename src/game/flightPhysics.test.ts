@@ -15,6 +15,12 @@ import {
   createInitialFlightState,
   stepFlightPhysics,
 } from './flightPhysics';
+import {
+  computeNormalAndAoFromHeight,
+  fbm2d,
+  ridgedFbm2d,
+  tileableFbm2d,
+} from './proceduralNoise';
 
 test('TCG Anadolu flight deck height and 12-degree ski-jump ramp slope', () => {
   assert.ok(CARRIER.length >= 260 && CARRIER.deckWidth >= 40);
@@ -86,6 +92,39 @@ test('KAAN survives idle on deck and launches cleanly off ski-jump with afterbur
   assert.ok(state.airspeed > 50, `Expected airspeed > 50, got ${state.airspeed}`);
   assert.ok(state.z > CARRIER.skiJumpEndZ, `Expected aircraft past bow, got z=${state.z}`);
   assert.ok(state.y > CARRIER.deckHeight + 5, `Expected climb above deck, got y=${state.y}`);
+});
+
+test('Procedural noise and Sobel normal + AO maps are deterministic and valid', () => {
+  const a = fbm2d(1.25, 3.75, 4);
+  const b = fbm2d(1.25, 3.75, 4);
+  assert.equal(a, b);
+  assert.ok(a >= 0 && a <= 1);
+  const r = ridgedFbm2d(0.25, 0.5, 6, 4);
+  assert.ok(r >= 0 && r <= 1);
+  assert.equal(tileableFbm2d(0, 0, 8, 3), tileableFbm2d(1, 1, 8, 3));
+
+  const size = 16;
+  const heights = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      heights[y * size + x] = tileableFbm2d(x / size, y / size, 4, 3);
+    }
+  }
+  const { normalData, aoData, dispData } = computeNormalAndAoFromHeight(heights, size, 2.4, 2.0);
+  assert.equal(normalData.length, size * size * 4);
+  assert.equal(aoData.length, size * size * 4);
+  assert.equal(dispData.length, size * size * 4);
+
+  // Verify decoded normal vector is unit-length pointing outward (+Z)
+  for (let i = 0; i < size * size; i++) {
+    const nx = (normalData[i * 4] / 255) * 2 - 1;
+    const ny = (normalData[i * 4 + 1] / 255) * 2 - 1;
+    const nz = (normalData[i * 4 + 2] / 255) * 2 - 1;
+    const len = Math.hypot(nx, ny, nz);
+    assert.ok(Math.abs(len - 1) < 0.03, `Expected unit normal, got length ${len}`);
+    assert.ok(nz > 0, 'Expected outward +Z tangent normal');
+    assert.ok(aoData[i * 4] >= 50 && aoData[i * 4] <= 255);
+  }
 });
 
 test('Gear retract, canopy close at speed, crash detection, and rewind buffer recovery', () => {

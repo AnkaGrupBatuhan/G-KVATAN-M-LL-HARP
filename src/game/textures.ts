@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  computeNormalAndAoFromHeight,
+  ridgedFbm2d,
+  tileableFbm2d,
+} from './proceduralNoise';
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement('canvas');
@@ -23,6 +28,45 @@ function finalizeTexture(
   }
   tex.needsUpdate = true;
   return tex;
+}
+
+function makeDataTex(
+  data: Uint8Array,
+  size: number,
+  maxAnisotropy: number,
+  repeat = true,
+  repeatX = 1,
+  repeatY = 1,
+): THREE.DataTexture {
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+  tex.wrapS = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  tex.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.repeat.set(repeatX, repeatY);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function makeGrayDataTex(
+  values01: Float32Array,
+  size: number,
+  maxAnisotropy: number,
+  repeatX = 1,
+  repeatY = 1,
+): THREE.DataTexture {
+  const data = new Uint8Array(size * size * 4);
+  for (let i = 0; i < size * size; i++) {
+    const b = Math.round(Math.max(0, Math.min(1, values01[i])) * 255);
+    data[i * 4] = b;
+    data[i * 4 + 1] = b;
+    data[i * 4 + 2] = b;
+    data[i * 4 + 3] = 255;
+  }
+  return makeDataTex(data, size, maxAnisotropy, true, repeatX, repeatY);
 }
 
 function drawRoundel(
@@ -50,12 +94,30 @@ function drawRoundel(
 
 export interface TextureLibrary {
   kaanTop: THREE.CanvasTexture;
-  kaanBump: THREE.CanvasTexture;
+  kaanNormal: THREE.DataTexture;
+  kaanRoughness: THREE.DataTexture;
+  kaanAo: THREE.DataTexture;
   kizilelmaSkin: THREE.CanvasTexture;
+  kizilelmaNormal: THREE.DataTexture;
+  kizilelmaAo: THREE.DataTexture;
   carrierDeck: THREE.CanvasTexture;
-  carrierDeckBump: THREE.CanvasTexture;
+  carrierDeckNormal: THREE.DataTexture;
+  carrierDeckRoughness: THREE.DataTexture;
+  carrierDeckAo: THREE.DataTexture;
   carrierHullSide: THREE.CanvasTexture;
   runwayAsphalt: THREE.CanvasTexture;
+  runwayNormal: THREE.DataTexture;
+  runwayRoughness: THREE.DataTexture;
+  runwayAo: THREE.DataTexture;
+  terrainNormal: THREE.DataTexture;
+  terrainRoughness: THREE.DataTexture;
+  terrainAo: THREE.DataTexture;
+  terrainDisplacement: THREE.DataTexture;
+  rockAlbedo: THREE.CanvasTexture;
+  rockNormal: THREE.DataTexture;
+  rockAo: THREE.DataTexture;
+  metalCorrugatedNormal: THREE.DataTexture;
+  metalCorrugatedAo: THREE.DataTexture;
   turkishFlag: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
   smokePuff: THREE.CanvasTexture;
@@ -64,7 +126,7 @@ export interface TextureLibrary {
 }
 
 export function createTextureLibrary(maxAnisotropy: number): TextureLibrary {
-  // 1. KAAN air-superiority steely blue-gray with high-contrast digital pixel camo (matches user photo without sun blowout!)
+  // 1. KAAN air-superiority steely blue-gray with high-contrast digital pixel camo + RAM PBR maps
   const [kc, kctx] = makeCanvas(512, 512);
   const grad = kctx.createLinearGradient(0, 0, 512, 512);
   grad.addColorStop(0, '#627c92');
@@ -77,7 +139,7 @@ export function createTextureLibrary(maxAnisotropy: number): TextureLibrary {
   kctx.fillStyle = 'rgba(54, 70, 86, 0.35)';
   kctx.fillRect(190, 0, 132, 512);
 
-  // Crisp signature KAAN digital RAM/pixel camo streaks behind cockpit!
+  // Signature KAAN digital RAM/pixel camo streaks
   kctx.fillStyle = '#334657';
   for (let i = 0; i < 46; i++) {
     const col = i % 23;
@@ -87,7 +149,6 @@ export function createTextureLibrary(maxAnisotropy: number): TextureLibrary {
     kctx.globalAlpha = 0.78;
     kctx.fillRect(x, y, 8, len);
   }
-  // Light accent digital dashes interspersed
   kctx.fillStyle = '#9db3c6';
   for (let i = 0; i < 24; i++) {
     const x = 36 + ((i * 39) % 440);
@@ -112,7 +173,6 @@ export function createTextureLibrary(maxAnisotropy: number): TextureLibrary {
     kctx.lineTo(x + 28, 512);
     kctx.stroke();
   }
-
   kctx.fillStyle = 'rgba(20, 30, 42, 0.35)';
   for (let y = 38; y < 512; y += 64) {
     for (let x = 16; x < 512; x += 28) {
@@ -123,24 +183,31 @@ export function createTextureLibrary(maxAnisotropy: number): TextureLibrary {
   drawRoundel(kctx, 394, 360, 24, true);
   const kaanTop = finalizeTexture(kc, true, maxAnisotropy, false);
 
-  const [kbc, kbctx] = makeCanvas(256, 256);
-  kbctx.fillStyle = '#808080';
-  kbctx.fillRect(0, 0, 256, 256);
-  kbctx.strokeStyle = '#404040';
-  kbctx.lineWidth = 2;
-  for (let i = 0; i < 256; i += 32) {
-    kbctx.beginPath();
-    kbctx.moveTo(0, i);
-    kbctx.lineTo(256, i);
-    kbctx.stroke();
-    kbctx.beginPath();
-    kbctx.moveTo(i, 0);
-    kbctx.lineTo(i, 256);
-    kbctx.stroke();
+  // KAAN Procedural Heightfield -> Tangent-Space Normal Map, Cavity AO, Roughness Map
+  const kSize = 256;
+  const kHeights = new Float32Array(kSize * kSize);
+  const kRough = new Float32Array(kSize * kSize);
+  for (let y = 0; y < kSize; y++) {
+    for (let x = 0; x < kSize; x++) {
+      const u = x / kSize;
+      const v = y / kSize;
+      const grain = tileableFbm2d(u, v, 16, 3) * 0.08;
+      // Sawtooth & panel seams
+      const seamX = Math.abs((x % 42) - 21) < 1.2 ? -0.38 : 0;
+      const seamY = Math.abs((y % 32) - 16) < 1.2 ? -0.38 : 0;
+      // Subtle flush rivets along panel borders
+      const rivet =
+        Math.abs((x % 42) - 18) < 1.1 && y % 12 < 2 ? 0.16 : 0;
+      kHeights[y * kSize + x] = Math.max(0, Math.min(1, 0.68 + grain + seamX + seamY + rivet));
+      kRough[y * kSize + x] = seamX < 0 || seamY < 0 ? 0.78 : 0.42 + grain * 1.4;
+    }
   }
-  const kaanBump = finalizeTexture(kbc, false, maxAnisotropy, true);
+  const kaanMaps = computeNormalAndAoFromHeight(kHeights, kSize, 2.2, 1.9);
+  const kaanNormal = makeDataTex(kaanMaps.normalData, kSize, maxAnisotropy, true, 1, 1);
+  const kaanAo = makeDataTex(kaanMaps.aoData, kSize, maxAnisotropy, true, 1, 1);
+  const kaanRoughness = makeGrayDataTex(kRough, kSize, maxAnisotropy, 1, 1);
 
-  // 2. KIZILELMA dark gunmetal tactical stealth skin
+  // 2. KIZILELMA dark gunmetal tactical stealth skin + PBR normal/AO
   const [kzC, kzCtx] = makeCanvas(512, 512);
   const kzGrad = kzCtx.createLinearGradient(0, 0, 512, 0);
   kzGrad.addColorStop(0, '#333a42');
@@ -169,13 +236,22 @@ export function createTextureLibrary(maxAnisotropy: number): TextureLibrary {
   drawRoundel(kzCtx, 404, 300, 20, true);
   const kizilelmaSkin = finalizeTexture(kzC, true, maxAnisotropy, false);
 
-  // 3. TCG Anadolu (L400) Flight Deck Texture — aspect-compensated circles & crisp numbers 1-6!
-  // Deck is 32m wide x 232m long (aspect ~ 1 : 7.25). Texture is 512 x 1024 (aspect 1 : 2).
-  // So X needs to be stretched ~3.625x wider than Y inside canvas space? NO:
-  // A circle in world space occupies dx/32 = dz/232 -> in UV space du = (32/232)*dv = dv/7.25.
-  // In pixels (512x1024), px = du*512 = 512*(dv/7.25) = 70.6*dv, py = dv*1024.
-  // So pixel ratio px/py = 70.6/1024 = 0.069? No! Radius in pixels X = rx * (512/32) = 16*r, Radius Y = ry * (1024/232) = 4.41*r!
-  // Therefore scaleX = 3.625 relative to Y! (Drawing radius 64 in X and 17.6 in Y becomes a PERFECT circle on deck!)
+  const kzHeights = new Float32Array(kSize * kSize);
+  for (let y = 0; y < kSize; y++) {
+    for (let x = 0; x < kSize; x++) {
+      const u = x / kSize;
+      const v = y / kSize;
+      const g = tileableFbm2d(u, v, 12, 3) * 0.06;
+      const zag = ((x >> 4) % 2) * 6;
+      const seam = ((y + zag) % 36) < 2 ? -0.35 : 0;
+      kzHeights[y * kSize + x] = Math.max(0, Math.min(1, 0.65 + g + seam));
+    }
+  }
+  const kzMaps = computeNormalAndAoFromHeight(kzHeights, kSize, 2.0, 2.0);
+  const kizilelmaNormal = makeDataTex(kzMaps.normalData, kSize, maxAnisotropy, true, 1, 1);
+  const kizilelmaAo = makeDataTex(kzMaps.aoData, kSize, maxAnisotropy, true, 1, 1);
+
+  // 3. TCG Anadolu (L400) Flight Deck Texture + Anti-Skid Normal/Roughness/AO
   const [dc, dctx] = makeCanvas(512, 1024);
   dctx.fillStyle = '#333a41';
   dctx.fillRect(0, 0, 512, 1024);
@@ -186,17 +262,15 @@ export function createTextureLibrary(maxAnisotropy: number): TextureLibrary {
     dctx.fillStyle = `rgb(${lum},${lum + 4},${lum + 8})`;
     dctx.fillRect(px, py, 2, 2);
   }
-  // Subtle tire rubber tracks on flight lane
   dctx.fillStyle = 'rgba(18, 22, 26, 0.32)';
   dctx.fillRect(285, 60, 14, 900);
   dctx.fillRect(320, 60, 14, 900);
 
-  // White flight deck border & dashed takeoff centerline (NOTE: U=1 is -X port, U=0 is +X starboard)
   dctx.strokeStyle = 'rgba(241, 245, 249, 0.85)';
   dctx.lineWidth = 6;
   dctx.strokeRect(14, 10, 484, 1004);
 
-  const laneX = 307; // matches CARRIER.runwayX = -3.2 on port-center lane!
+  const laneX = 307;
   dctx.setLineDash([28, 22]);
   dctx.lineWidth = 7;
   dctx.beginPath();
@@ -205,7 +279,6 @@ export function createTextureLibrary(maxAnisotropy: number): TextureLibrary {
   dctx.stroke();
   dctx.setLineDash([]);
 
-  // Yellow safety foul line separating island/parking side
   dctx.strokeStyle = '#eab308';
   dctx.lineWidth = 6;
   dctx.beginPath();
@@ -213,12 +286,11 @@ export function createTextureLibrary(maxAnisotropy: number): TextureLibrary {
   dctx.lineTo(155, 995);
   dctx.stroke();
 
-  // Landing spots 1–6 (true world-space circles, pre-compensated for 32m x 232m deck ratio!)
   dctx.textAlign = 'center';
   dctx.textBaseline = 'middle';
-  const pxPerMeterX = 512 / 32; // 16 px/m
-  const pxPerMeterZ = 1024 / 232; // 4.41 px/m
-  const scaleRatioX = pxPerMeterX / pxPerMeterZ; // 3.625
+  const pxPerMeterX = 512 / 32;
+  const pxPerMeterZ = 1024 / 232;
+  const scaleRatioX = pxPerMeterX / pxPerMeterZ;
 
   for (let s = 1; s <= 6; s++) {
     const cy = 120 + (s - 1) * 150;
@@ -235,32 +307,37 @@ export function createTextureLibrary(maxAnisotropy: number): TextureLibrary {
     dctx.fillText(String(s), 0, 1);
     dctx.restore();
 
-    // Horizontal yellow alignment tick on port edge
     dctx.fillStyle = 'rgba(234, 179, 8, 0.85)';
     dctx.fillRect(420, cy - 2, 54, 4);
   }
 
-  // Ski-jump bow hazard chevrons (at V=0? Note deckUv mapped v=0 stern, v=1 bow; canvas top is v=1!)
   dctx.fillStyle = '#dc2626';
   dctx.fillRect(16, 12, 480, 12);
   dctx.fillStyle = '#f8fafc';
   for (let x = 16; x < 490; x += 48) {
     dctx.fillRect(x, 12, 24, 12);
   }
-
   const carrierDeck = finalizeTexture(dc, true, maxAnisotropy, false);
 
-  const [dbc, dbctx] = makeCanvas(256, 256);
-  dbctx.fillStyle = '#787878';
-  dbctx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 4000; i++) {
-    const v = 96 + ((i * 41) % 64);
-    dbctx.fillStyle = `rgb(${v},${v},${v})`;
-    dbctx.fillRect((i * 73) % 256, (i * 137) % 256, 2, 2);
+  const deckHeights = new Float32Array(kSize * kSize);
+  const deckRough = new Float32Array(kSize * kSize);
+  for (let y = 0; y < kSize; y++) {
+    for (let x = 0; x < kSize; x++) {
+      const u = x / kSize;
+      const v = y / kSize;
+      const grit = tileableFbm2d(u, v, 32, 3);
+      const plateSeam = x % 32 === 0 || y % 32 === 0 ? -0.24 : 0;
+      const tieDown = x % 16 === 8 && y % 16 === 8 ? -0.32 : 0;
+      deckHeights[y * kSize + x] = Math.max(0, Math.min(1, 0.45 + grit * 0.4 + plateSeam + tieDown));
+      deckRough[y * kSize + x] = Math.min(1, 0.72 + grit * 0.24);
+    }
   }
-  const carrierDeckBump = finalizeTexture(dbc, false, maxAnisotropy, true);
+  const deckMaps = computeNormalAndAoFromHeight(deckHeights, kSize, 2.8, 2.1);
+  const carrierDeckNormal = makeDataTex(deckMaps.normalData, kSize, maxAnisotropy, true, 2, 8);
+  const carrierDeckAo = makeDataTex(deckMaps.aoData, kSize, maxAnisotropy, true, 2, 8);
+  const carrierDeckRoughness = makeGrayDataTex(deckRough, kSize, maxAnisotropy, 2, 8);
 
-  // 4. TCG Anadolu Hull Side ("L 400" crisp naval stencil + hangar bays + weathering)
+  // 4. TCG Anadolu Hull Side ("L 400")
   const [hc, hctx] = makeCanvas(1024, 256);
   hctx.fillStyle = '#848e96';
   hctx.fillRect(0, 0, 1024, 256);
@@ -288,7 +365,7 @@ export function createTextureLibrary(maxAnisotropy: number): TextureLibrary {
   hctx.fillText('L 400', 875, 74);
   const carrierHullSide = finalizeTexture(hc, true, maxAnisotropy, false);
 
-  // 5. Coastal Airbase Runway with yellow taxiway lines
+  // 5. Coastal Airbase Runway + Asphalt PBR Normal/Roughness/AO
   const [rc, rctx] = makeCanvas(512, 1024);
   rctx.fillStyle = '#3f464e';
   rctx.fillRect(0, 0, 512, 1024);
@@ -325,7 +402,84 @@ export function createTextureLibrary(maxAnisotropy: number): TextureLibrary {
   }
   const runwayAsphalt = finalizeTexture(rc, true, maxAnisotropy, false);
 
-  // 6. Turkish Flag
+  const rwyHeights = new Float32Array(kSize * kSize);
+  const rwyRough = new Float32Array(kSize * kSize);
+  for (let y = 0; y < kSize; y++) {
+    for (let x = 0; x < kSize; x++) {
+      const u = x / kSize;
+      const v = y / kSize;
+      const agg = tileableFbm2d(u, v, 32, 3);
+      const joint = y % 32 === 0 ? -0.22 : 0;
+      rwyHeights[y * kSize + x] = Math.max(0, Math.min(1, 0.5 + agg * 0.42 + joint));
+      rwyRough[y * kSize + x] = 0.76 + agg * 0.2;
+    }
+  }
+  const rwyMaps = computeNormalAndAoFromHeight(rwyHeights, kSize, 2.5, 2.0);
+  const runwayNormal = makeDataTex(rwyMaps.normalData, kSize, maxAnisotropy, true, 3, 24);
+  const runwayAo = makeDataTex(rwyMaps.aoData, kSize, maxAnisotropy, true, 3, 24);
+  const runwayRoughness = makeGrayDataTex(rwyRough, kSize, maxAnisotropy, 3, 24);
+
+  // 6. Terrain Rock Strata & Foliage Micro-Relief (fBM + Ridged Noise -> Normal, AO, Roughness, Displacement!)
+  const terHeights = new Float32Array(kSize * kSize);
+  const terRough = new Float32Array(kSize * kSize);
+  for (let y = 0; y < kSize; y++) {
+    for (let x = 0; x < kSize; x++) {
+      const u = x / kSize;
+      const v = y / kSize;
+      const r = ridgedFbm2d(u, v, 6, 4);
+      const f = tileableFbm2d(u, v, 14, 3);
+      const h = Math.max(0, Math.min(1, r * 0.68 + f * 0.32));
+      terHeights[y * kSize + x] = h;
+      terRough[y * kSize + x] = Math.min(0.98, 0.8 + (1 - h) * 0.16);
+    }
+  }
+  const terMaps = computeNormalAndAoFromHeight(terHeights, kSize, 3.2, 2.4);
+  const terrainNormal = makeDataTex(terMaps.normalData, kSize, maxAnisotropy, true, 72, 72);
+  const terrainAo = makeDataTex(terMaps.aoData, kSize, maxAnisotropy, true, 72, 72);
+  const terrainDisplacement = makeDataTex(terMaps.dispData, kSize, maxAnisotropy, true, 48, 48);
+  const terrainRoughness = makeGrayDataTex(terRough, kSize, maxAnisotropy, 72, 72);
+
+  // 7. Instanced Coastal Limestone/Granite Boulders Albedo + Normal + AO
+  const [rkC, rkCtx] = makeCanvas(256, 256);
+  const rkImg = rkCtx.createImageData(256, 256);
+  const rkHeights = new Float32Array(256 * 256);
+  for (let y = 0; y < 256; y++) {
+    for (let x = 0; x < 256; x++) {
+      const u = x / 256;
+      const v = y / 256;
+      const crag = ridgedFbm2d(u, v, 8, 4);
+      const speck = tileableFbm2d(u, v, 24, 3);
+      const h = Math.max(0, Math.min(1, crag * 0.6 + speck * 0.4));
+      rkHeights[y * 256 + x] = h;
+      const shade = 92 + h * 76;
+      const idx = (y * 256 + x) * 4;
+      rkImg.data[idx] = Math.round(shade * 1.04);
+      rkImg.data[idx + 1] = Math.round(shade * 0.99);
+      rkImg.data[idx + 2] = Math.round(shade * 0.91);
+      rkImg.data[idx + 3] = 255;
+    }
+  }
+  rkCtx.putImageData(rkImg, 0, 0);
+  const rockAlbedo = finalizeTexture(rkC, true, maxAnisotropy, true);
+  const rkMaps = computeNormalAndAoFromHeight(rkHeights, 256, 3.0, 2.5);
+  const rockNormal = makeDataTex(rkMaps.normalData, 256, maxAnisotropy, true, 1, 1);
+  const rockAo = makeDataTex(rkMaps.aoData, 256, maxAnisotropy, true, 1, 1);
+
+  // 8. Corrugated Military Steel Normal + AO (for Hangar & YKİ Container)
+  const mSize = 128;
+  const mHeights = new Float32Array(mSize * mSize);
+  for (let y = 0; y < mSize; y++) {
+    for (let x = 0; x < mSize; x++) {
+      const rib = Math.sin((x / mSize) * Math.PI * 24) * 0.5 + 0.5;
+      const micro = tileableFbm2d(x / mSize, y / mSize, 16, 2) * 0.14;
+      mHeights[y * mSize + x] = Math.max(0, Math.min(1, rib * 0.86 + micro));
+    }
+  }
+  const mMaps = computeNormalAndAoFromHeight(mHeights, mSize, 2.4, 2.0);
+  const metalCorrugatedNormal = makeDataTex(mMaps.normalData, mSize, maxAnisotropy, true, 4, 2);
+  const metalCorrugatedAo = makeDataTex(mMaps.aoData, mSize, maxAnisotropy, true, 4, 2);
+
+  // 9. Turkish Flag
   const [fc, fctx] = makeCanvas(256, 170);
   fctx.fillStyle = '#e30a17';
   fctx.fillRect(0, 0, 256, 170);
@@ -353,7 +507,7 @@ export function createTextureLibrary(maxAnisotropy: number): TextureLibrary {
   fctx.fill();
   const turkishFlag = finalizeTexture(fc, true, maxAnisotropy, false);
 
-  // 7. Radial soft contact shadow disc
+  // 10. Radial soft contact shadow disc
   const [sc, sctx] = makeCanvas(128, 128);
   const sgrad = sctx.createRadialGradient(64, 64, 8, 64, 64, 62);
   sgrad.addColorStop(0, 'rgba(5, 8, 15, 0.72)');
@@ -363,17 +517,17 @@ export function createTextureLibrary(maxAnisotropy: number): TextureLibrary {
   sctx.fillRect(0, 0, 128, 128);
   const contactShadow = finalizeTexture(sc, true, 1, false);
 
-  // 8. Soft smoke puff particle texture
+  // 11. Soft smoke puff particle texture
   const [pc, pctx] = makeCanvas(64, 64);
   const pgrad = pctx.createRadialGradient(32, 32, 2, 32, 32, 30);
-  pgrad.addColorStop(0, 'rgba(255,255,255,0.9)');
-  pgrad.addColorStop(0.5, 'rgba(220,228,236,0.4)');
+  pgrad.addColorStop(0, 'rgba(255,255,255,0.92)');
+  pgrad.addColorStop(0.5, 'rgba(220,228,236,0.45)');
   pgrad.addColorStop(1, 'rgba(220,228,236,0)');
   pctx.fillStyle = pgrad;
   pctx.fillRect(0, 0, 64, 64);
   const smokePuff = finalizeTexture(pc, true, 1, false);
 
-  // 9. Corrugated Military GCS Container texture
+  // 12. Corrugated Military GCS Container texture
   const [cc, cctx] = makeCanvas(256, 128);
   cctx.fillStyle = '#475343';
   cctx.fillRect(0, 0, 256, 128);
@@ -388,14 +542,32 @@ export function createTextureLibrary(maxAnisotropy: number): TextureLibrary {
   cctx.fillText('BAYKAR · İHA YKİ', 18, 30);
   const containerWall = finalizeTexture(cc, true, maxAnisotropy, false);
 
-  const all = [
+  const all: THREE.Texture[] = [
     kaanTop,
-    kaanBump,
+    kaanNormal,
+    kaanRoughness,
+    kaanAo,
     kizilelmaSkin,
+    kizilelmaNormal,
+    kizilelmaAo,
     carrierDeck,
-    carrierDeckBump,
+    carrierDeckNormal,
+    carrierDeckRoughness,
+    carrierDeckAo,
     carrierHullSide,
     runwayAsphalt,
+    runwayNormal,
+    runwayRoughness,
+    runwayAo,
+    terrainNormal,
+    terrainRoughness,
+    terrainAo,
+    terrainDisplacement,
+    rockAlbedo,
+    rockNormal,
+    rockAo,
+    metalCorrugatedNormal,
+    metalCorrugatedAo,
     turkishFlag,
     contactShadow,
     smokePuff,
@@ -404,12 +576,30 @@ export function createTextureLibrary(maxAnisotropy: number): TextureLibrary {
 
   return {
     kaanTop,
-    kaanBump,
+    kaanNormal,
+    kaanRoughness,
+    kaanAo,
     kizilelmaSkin,
+    kizilelmaNormal,
+    kizilelmaAo,
     carrierDeck,
-    carrierDeckBump,
+    carrierDeckNormal,
+    carrierDeckRoughness,
+    carrierDeckAo,
     carrierHullSide,
     runwayAsphalt,
+    runwayNormal,
+    runwayRoughness,
+    runwayAo,
+    terrainNormal,
+    terrainRoughness,
+    terrainAo,
+    terrainDisplacement,
+    rockAlbedo,
+    rockNormal,
+    rockAo,
+    metalCorrugatedNormal,
+    metalCorrugatedAo,
     turkishFlag,
     contactShadow,
     smokePuff,

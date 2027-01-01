@@ -13,6 +13,7 @@ const DEFAULT_SETTINGS: UserSettings = {
   sfxVol: 0.9,
   radioVol: 1,
   fpsCap: 0,
+  colorGrading: true,
 };
 
 const INITIAL_HUD: HudSnapshot = {
@@ -448,6 +449,16 @@ export default function App() {
                   className="avi-slider w-full"
                 />
               </div>
+
+              <label className="flex cursor-pointer items-center justify-between rounded border border-white/10 bg-slate-950/60 px-3 py-2">
+                <span>Sinematik Renk (Color Grading)</span>
+                <input
+                  type="checkbox"
+                  checked={hud.settings.colorGrading}
+                  onChange={(e) => updateSettings({ colorGrading: e.target.checked })}
+                  className="h-4 w-4 accent-sky-400"
+                />
+              </label>
 
               <div className="flex items-center justify-between pt-1">
                 <span>FPS Sınırı</span>

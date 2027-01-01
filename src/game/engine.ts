@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import {
   buildKaanModel,
   buildKizilelmaModel,
@@ -63,6 +67,65 @@ const _projVec = new THREE.Vector3();
 const _camTargetPos = new THREE.Vector3();
 const _camTargetLook = new THREE.Vector3();
 const _eulerA = new THREE.Euler(0, 0, 0, 'YXZ');
+const _tmpPartCol = new THREE.Color();
+
+const COLOR_GRADING_SHADER = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uContrast: { value: 1.07 },
+    uSaturation: { value: 1.12 },
+    uShadowTint: { value: new THREE.Color(0.94, 0.97, 1.05) },
+    uHighlightTint: { value: new THREE.Color(1.03, 1.0, 0.95) },
+    uVignette: { value: 0.16 },
+    uNightMix: { value: 0.0 },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    uniform float uContrast;
+    uniform float uSaturation;
+    uniform vec3 uShadowTint;
+    uniform vec3 uHighlightTint;
+    uniform float uVignette;
+    uniform float uNightMix;
+    varying vec2 vUv;
+
+    void main() {
+      vec4 texel = texture2D(tDiffuse, vUv);
+      vec3 col = max(texel.rgb, vec3(0.0));
+
+      // Split-tone linear color grading (cool shadows, warm sunlit highlights)
+      float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      float hiMix = smoothstep(0.18, 0.85, lum);
+      vec3 tint = mix(uShadowTint, uHighlightTint, hiMix);
+      col *= mix(vec3(1.0), tint, 0.55);
+
+      // Vibrance / Saturation boost
+      vec3 gray = vec3(lum);
+      col = max(mix(gray, col, uSaturation), vec3(0.0));
+
+      // Gentle filmic S-curve contrast around mid-gray (preserving linear HDR headroom for OutputPass ACES)
+      vec3 curved = pow(col, vec3(uContrast));
+      col = mix(col, curved, 0.68);
+
+      // Night blue-hour atmospheric grade
+      col = mix(col, col * vec3(0.86, 0.94, 1.12), uNightMix * 0.45);
+
+      // Subtle optical lens vignette
+      vec2 centered = vUv - 0.5;
+      float vig = 1.0 - dot(centered, centered) * uVignette * 2.1;
+      col *= clamp(vig, 0.65, 1.0);
+
+      gl_FragColor = vec4(col, texel.a);
+    }
+  `,
+};
 
 interface EnemyJet {
   id: number;
@@ -147,13 +210,28 @@ export class GokvatanEngine {
   private kizilelmaRig!: AircraftRig;
   private contactShadow!: THREE.Mesh;
   private sunLight!: THREE.DirectionalLight;
+  private rimLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
   private fog!: THREE.FogExp2;
+  private composer: EffectComposer | null = null;
+  private composerTarget: THREE.WebGLRenderTarget | null = null;
+  private colorGradePass: ShaderPass | null = null;
   private weatherPoints!: THREE.Points;
   private weatherPosArr!: Float32Array;
   private waypointMeshes: THREE.Mesh[] = [];
   private exhaustPuffs: THREE.InstancedMesh;
-  private puffData: Array<{ x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; maxLife: number }> = [];
+  private puffData: Array<{
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    life: number;
+    maxLife: number;
+    startScale: number;
+    endScale: number;
+  }> = [];
   private puffIdx = 0;
   private dummyObj = new THREE.Object3D();
 
@@ -196,6 +274,7 @@ export class GokvatanEngine {
     sfxVol: 0.9,
     radioVol: 1.0,
     fpsCap: 0,
+    colorGrading: true,
   };
 
   // Simulation state (persistent per-aircraft parked states!)
@@ -337,21 +416,24 @@ export class GokvatanEngine {
 
     this.sunLight = new THREE.DirectionalLight('#fff5dc', 1.6);
     this.sunLight.position.set(160, 220, 140);
-    this.sunLight.castShadow = !lowSpec;
-    if (this.sunLight.castShadow) {
-      this.sunLight.shadow.mapSize.set(1024, 1024);
-      this.sunLight.shadow.camera.near = 20;
-      this.sunLight.shadow.camera.far = 560;
-      const d = 140;
-      this.sunLight.shadow.camera.left = -d;
-      this.sunLight.shadow.camera.right = d;
-      this.sunLight.shadow.camera.top = d;
-      this.sunLight.shadow.camera.bottom = -d;
-      this.sunLight.shadow.bias = -0.0005;
-      this.sunLight.shadow.normalBias = 0.02;
-    }
+    this.sunLight.castShadow = !lowSpec && !this.isSoftwareGl;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.camera.near = 20;
+    this.sunLight.shadow.camera.far = 560;
+    const d = 140;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.02;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
+
+    // Subtle cool Blender-style rim/fill light for crisp stealth fuselage edges
+    this.rimLight = new THREE.DirectionalLight('#93c5fd', 0.36);
+    this.rimLight.position.set(-140, 80, -160);
+    this.scene.add(this.rimLight);
 
     this.hemiLight = new THREE.HemisphereLight('#c8e2ff', '#2a3c35', 0.85);
     this.scene.add(this.hemiLight);
@@ -396,7 +478,7 @@ export class GokvatanEngine {
     this.scene.add(this.pilot.root);
 
     this.kaanRig = buildKaanModel(this.textures, lowSpec);
-    this.kizilelmaRig = buildKizilelmaModel(this.textures);
+    this.kizilelmaRig = buildKizilelmaModel(this.textures, lowSpec);
     this.scene.add(this.kaanRig.root);
     this.scene.add(this.kizilelmaRig.root);
 
@@ -429,27 +511,58 @@ export class GokvatanEngine {
     this.weatherPoints.frustumCulled = false;
     this.scene.add(this.weatherPoints);
 
-    // Larger pooled smoke puffs for jet exhaust & missile vapor trails!
-    const puffCap = 96;
+    // Multi-type colored InstancedMesh Particle Pool (jet exhaust, sparks, wingtip vortices, flares, touchdown smoke!)
+    const puffCap = 160;
     this.exhaustPuffs = new THREE.InstancedMesh(
-      new THREE.SphereGeometry(0.7, 6, 5),
+      new THREE.SphereGeometry(0.72, 10, 8),
       new THREE.MeshBasicMaterial({
-        color: 0xdce4ee,
+        color: 0xffffff,
         transparent: true,
-        opacity: 0.34,
+        opacity: 0.38,
         depthWrite: false,
       }),
       puffCap,
     );
     this.exhaustPuffs.frustumCulled = false;
+    _tmpPartCol.setHex(0xdce4ee);
     for (let i = 0; i < puffCap; i++) {
-      this.puffData.push({ x: 0, y: -999, z: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 1 });
+      this.puffData.push({
+        x: 0,
+        y: -999,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        life: 0,
+        maxLife: 1,
+        startScale: 0.8,
+        endScale: 4.5,
+      });
       this.dummyObj.position.set(0, -999, 0);
       this.dummyObj.scale.setScalar(0.001);
       this.dummyObj.updateMatrix();
       this.exhaustPuffs.setMatrixAt(i, this.dummyObj.matrix);
+      this.exhaustPuffs.setColorAt(i, _tmpPartCol);
+    }
+    if (this.exhaustPuffs.instanceColor) {
+      this.exhaustPuffs.instanceColor.needsUpdate = true;
     }
     this.scene.add(this.exhaustPuffs);
+
+    // Post-processing Color Grading pipeline (bypassed cleanly on SwiftShader / software WebGL!)
+    if (!this.isSoftwareGl) {
+      const pr = this.renderer.getPixelRatio();
+      this.composerTarget = new THREE.WebGLRenderTarget(Math.round(w * pr), Math.round(h * pr), {
+        type: THREE.HalfFloatType,
+      });
+      this.composer = new EffectComposer(this.renderer, this.composerTarget);
+      this.composer.setPixelRatio(pr);
+      this.composer.setSize(w, h);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.colorGradePass = new ShaderPass(COLOR_GRADING_SHADER);
+      this.composer.addPass(this.colorGradePass);
+      this.composer.addPass(new OutputPass());
+    }
 
     this.syncAircraftPlacement();
     this.rebuildWaypoints();
@@ -919,18 +1032,21 @@ export class GokvatanEngine {
     this.audio.playServo('flare');
     this.showToast(`Flare Fırlatıldı (${this.flaresCount})`);
     const b = computeAircraftBasis(this.flight.yaw, this.flight.pitch, this.flight.roll);
-    for (let i = 0; i < 6; i++) {
-      const p = this.puffData[this.puffIdx];
-      this.puffIdx = (this.puffIdx + 1) % this.puffData.length;
+    for (let i = 0; i < 8; i++) {
       const side = i % 2 === 0 ? 1 : -1;
-      p.x = this.flight.x - b.fx * 4 + b.rx * side * 2;
-      p.y = this.flight.y - b.uy * 0.8;
-      p.z = this.flight.z - b.fz * 4 + b.rz * side * 2;
-      p.vx = b.rx * side * (16 + Math.random() * 8) - b.fx * 20;
-      p.vy = -8 - Math.random() * 6;
-      p.vz = b.rz * side * (16 + Math.random() * 8) - b.fz * 20;
-      p.maxLife = 1.6;
-      p.life = p.maxLife;
+      const isSpark = i < 4;
+      this.spawnParticle(
+        this.flight.x - b.fx * 4 + b.rx * side * 2,
+        this.flight.y - b.uy * 0.8,
+        this.flight.z - b.fz * 4 + b.rz * side * 2,
+        b.rx * side * (16 + Math.random() * 8) - b.fx * 20,
+        -8 - Math.random() * 6,
+        b.rz * side * (16 + Math.random() * 8) - b.fz * 20,
+        isSpark ? 1.25 : 1.85,
+        isSpark ? 0.85 : 1.1,
+        isSpark ? 2.1 : 5.4,
+        isSpark ? 0xffd15c : 0xe2e8f0,
+      );
     }
     this.emitHud();
   }
@@ -1068,8 +1184,8 @@ export class GokvatanEngine {
           return;
         }
         this.flight.canopyTarget = 1;
-        const sideX = Math.cos(this.flight.yaw) * -4.5;
-        const sideZ = -Math.sin(this.flight.yaw) * -4.5;
+        const sideX = Math.cos(this.flight.yaw) * -8.6;
+        const sideZ = -Math.sin(this.flight.yaw) * -8.6;
         this.pilotPos.set(this.flight.x + sideX, Math.max(0.2, this.flight.y - 2.35), this.flight.z + sideZ);
         this.pilotYaw = this.flight.yaw;
         this.entity = 'pilot';
@@ -1230,19 +1346,54 @@ export class GokvatanEngine {
     this.scene.add(mesh);
     this.explosions.push({ mesh, age: 0, maxAge: 1.35 });
 
-    for (let i = 0; i < 10; i++) {
-      const p = this.puffData[this.puffIdx];
-      this.puffIdx = (this.puffIdx + 1) % this.puffData.length;
-      p.x = x;
-      p.y = y;
-      p.z = z;
-      p.vx = (Math.random() - 0.5) * 45;
-      p.vy = (Math.random() - 0.5) * 35;
-      p.vz = (Math.random() - 0.5) * 45;
-      p.maxLife = 1.6 + Math.random() * 0.8;
-      p.life = p.maxLife;
+    for (let i = 0; i < 14; i++) {
+      const fire = i < 6;
+      this.spawnParticle(
+        x,
+        y,
+        z,
+        (Math.random() - 0.5) * 48,
+        (Math.random() - 0.3) * 36,
+        (Math.random() - 0.5) * 48,
+        fire ? 0.75 + Math.random() * 0.35 : 1.7 + Math.random() * 0.9,
+        fire ? 2.4 : 2.8,
+        fire ? 8.5 : 11.5,
+        fire ? 0xff7b24 : 0x334155,
+      );
     }
     this.audio.playServo('explosion');
+  }
+
+  private spawnParticle(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    maxLife: number,
+    startScale: number,
+    endScale: number,
+    hexColor: number,
+  ): void {
+    const idx = this.puffIdx;
+    this.puffIdx = (this.puffIdx + 1) % this.puffData.length;
+    const p = this.puffData[idx];
+    p.x = x;
+    p.y = y;
+    p.z = z;
+    p.vx = vx;
+    p.vy = vy;
+    p.vz = vz;
+    p.maxLife = maxLife;
+    p.life = maxLife;
+    p.startScale = startScale;
+    p.endScale = endScale;
+    _tmpPartCol.setHex(hexColor);
+    this.exhaustPuffs.setColorAt(idx, _tmpPartCol);
+    if (this.exhaustPuffs.instanceColor) {
+      this.exhaustPuffs.instanceColor.needsUpdate = true;
+    }
   }
 
   private handleInteract(): void {
@@ -1309,6 +1460,10 @@ export class GokvatanEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    if (this.composer) {
+      this.composer.setPixelRatio(this.renderer.getPixelRatio());
+      this.composer.setSize(w, h);
+    }
   }
 
   private onContextLost = (e: Event) => {
@@ -1473,17 +1628,39 @@ export class GokvatanEngine {
       this.weather === 'storm' ? 0.95 : this.weather === 'fog' ? 0.65 : this.weather === 'snow' ? 0.55 : 0.1;
 
     const skyState = this.sky.update(this.clockHours, weatherFactor);
-    this.sunLight.position.copy(this.sky.sunDir).multiplyScalar(320).add(
-      _vec3A.set(this.flight.x, 0, this.flight.z),
-    );
-    this.sunLight.target.position.set(this.flight.x, 0, this.flight.z);
+    const activeShadowPos =
+      this.entity === 'pilot'
+        ? this.pilotPos
+        : this.entity === 'vehicle'
+          ? this.vehiclePos
+          : this.entity === 'motor'
+            ? this.motorPos
+            : _vec3A.set(this.flight.x, this.flight.y, this.flight.z);
+
+    this.sunLight.position
+      .copy(this.sky.sunDir)
+      .multiplyScalar(320)
+      .add(_vec3B.set(activeShadowPos.x, activeShadowPos.y * 0.2, activeShadowPos.z));
+    this.sunLight.target.position.set(activeShadowPos.x, activeShadowPos.y * 0.2, activeShadowPos.z);
     this.sunLight.color.copy(skyState.sunColor);
     this.sunLight.intensity = skyState.sunIntensity;
+    this.rimLight.position.set(-this.sky.sunDir.x * 200, 90, -this.sky.sunDir.z * 200);
+    this.rimLight.intensity = skyState.isNight ? 0.22 : 0.38;
     this.hemiLight.color.copy(skyState.hemiSky);
     this.hemiLight.groundColor.copy(skyState.hemiGround);
     this.hemiLight.intensity = skyState.hemiIntensity;
     this.fog.color.copy(skyState.horizonColor);
     this.fog.density = Math.max(0.00012, skyState.fogDensity * 0.62);
+
+    if (this.colorGradePass) {
+      const u = this.colorGradePass.uniforms;
+      u.uNightMix.value = skyState.isNight ? 1.0 : 0.0;
+      u.uHighlightTint.value.setRGB(
+        1.03 + skyState.sunsetFactor * 0.14,
+        1.0 + skyState.sunsetFactor * 0.02,
+        0.95 - skyState.sunsetFactor * 0.1,
+      );
+    }
 
     const stormAmp = this.weather === 'storm' ? 0.92 : this.weather === 'fog' ? 0.25 : this.weather === 'snow' ? 0.35 : 0.08;
     this.ocean.update(
@@ -1560,6 +1737,23 @@ export class GokvatanEngine {
           this.audio.playServo('touchdown');
           this.ammoMissiles = 12;
           this.flaresCount = 30;
+          // Touchdown tire smoke bursts from main landing gear!
+          const bTouch = computeAircraftBasis(this.flight.yaw, this.flight.pitch, this.flight.roll);
+          for (let ts = 0; ts < 6; ts++) {
+            const side = ts % 2 === 0 ? 1.5 : -1.5;
+            this.spawnParticle(
+              this.flight.x + bTouch.rx * side - bTouch.fx * 1.4,
+              this.flight.y - 1.9,
+              this.flight.z + bTouch.rz * side - bTouch.fz * 1.4,
+              (Math.random() - 0.5) * 4,
+              0.9 + Math.random() * 1.2,
+              (Math.random() - 0.5) * 4,
+              1.35,
+              0.9,
+              4.2,
+              0xe2e8f0,
+            );
+          }
           if (this.flight.groundSurface === 'carrier') {
             this.audio.showRadioCallout(
               `Güzel iniş (${this.lastLandingVsMs.toFixed(1)} m/s)! TCG Anadolu güvertesinde ikmal başladı.`,
@@ -1694,13 +1888,25 @@ export class GokvatanEngine {
       showPilot: !(this.cameraMode === 'cockpit' && this.entity === 'aircraft'),
     });
 
-    const surfBelow = sampleSurfaceAt(this.flight.x, this.flight.z, this.totalTime, stormAmp, this.flight.y);
-    const agl = Math.max(0, this.flight.y - surfBelow.height);
-    this.contactShadow.visible = agl < 28 && surfBelow.surface !== 'water';
+    const activeContactPos =
+      this.entity === 'pilot'
+        ? this.pilotPos
+        : this.entity === 'vehicle'
+          ? this.vehiclePos
+          : this.entity === 'motor'
+            ? this.motorPos
+            : this.flight;
+    const surfBelow = sampleSurfaceAt(activeContactPos.x, activeContactPos.z, this.totalTime, stormAmp, activeContactPos.y + 1);
+    const agl = Math.max(0, activeContactPos.y - surfBelow.height);
+    const isJet = this.entity === 'aircraft' || this.entity === 'gcs';
+    const maxShadowDist = isJet ? 28 : 4;
+    this.contactShadow.visible = agl < maxShadowDist && surfBelow.surface !== 'water' && !(this.entity === 'pilot' && !this.pilot.root.visible);
     if (this.contactShadow.visible) {
-      this.contactShadow.position.set(this.flight.x, surfBelow.height + 0.16, this.flight.z);
-      this.contactShadow.rotation.z = -this.flight.yaw;
-      (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.58 * (1 - agl / 28));
+      this.contactShadow.position.set(activeContactPos.x, surfBelow.height + 0.16, activeContactPos.z);
+      const scaleW = isJet ? 1 : this.entity === 'vehicle' ? 0.35 : this.entity === 'motor' ? 0.2 : 0.12;
+      this.contactShadow.scale.set(scaleW, scaleW, 1);
+      this.contactShadow.rotation.z = -(isJet ? this.flight.yaw : this.entity === 'vehicle' ? this.vehicleYaw : this.entity === 'motor' ? this.motorYaw : this.pilotYaw);
+      (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.56 * (1 - agl / maxShadowDist));
     }
 
     this.mfdEmitAccum += dt;
@@ -1748,7 +1954,11 @@ export class GokvatanEngine {
     });
 
     this.sky.mesh.position.copy(this.camera.position);
-    this.renderer.render(this.scene, this.camera);
+    if (this.composer && !this.isSoftwareGl && !this.effectiveLowSpec && this.settings.colorGrading) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     this.hudEmitAccum += rawDt;
     const hudInterval = this.lockTargetId !== null ? 0.04 : 0.09;
@@ -1844,17 +2054,19 @@ export class GokvatanEngine {
       m.mesh.lookAt(m.x + m.vx, m.y + m.vy, m.z + m.vz);
       m.flame.scale.setScalar(0.85 + Math.sin(this.totalTime * 60) * 0.2);
 
-      // Thick white missile rocket trail smoke puff!
-      const p = this.puffData[this.puffIdx];
-      this.puffIdx = (this.puffIdx + 1) % this.puffData.length;
-      p.x = m.x;
-      p.y = m.y;
-      p.z = m.z;
-      p.vx = (Math.random() - 0.5) * 4;
-      p.vy = 1.2 + Math.random() * 2;
-      p.vz = (Math.random() - 0.5) * 4;
-      p.maxLife = 1.35;
-      p.life = p.maxLife;
+      // Thick white missile rocket trail smoke + warm ignition spark
+      this.spawnParticle(
+        m.x,
+        m.y,
+        m.z,
+        (Math.random() - 0.5) * 4,
+        1.0 + Math.random() * 2,
+        (Math.random() - 0.5) * 4,
+        1.35,
+        0.95,
+        4.8,
+        Math.random() < 0.22 ? 0xffb347 : 0xf1f5f9,
+      );
 
       if (hitEnemy) {
         hitEnemy.alive = false;
@@ -1940,11 +2152,8 @@ export class GokvatanEngine {
 
     this.pilot.root.position.copy(this.pilotPos);
     this.pilot.root.rotation.y = this.pilotYaw;
-    const swing = moveFwd !== 0 ? Math.sin(this.pilotWalkPhase) * 0.55 : 0;
-    this.pilot.leftLeg.rotation.x = swing;
-    this.pilot.rightLeg.rotation.x = -swing;
-    this.pilot.leftArm.rotation.x = -swing * 0.7;
-    this.pilot.rightArm.rotation.x = swing * 0.7;
+    const speedNorm = moveFwd !== 0 ? (this.keys.has('ShiftLeft') ? 1.0 : 0.65) : 0;
+    this.pilot.updateAnimation(dt, speedNorm);
   }
 
   private stepVehicle(dt: number): void {
@@ -2044,20 +2253,44 @@ export class GokvatanEngine {
 
   private updateExhaustPuffs(dt: number): void {
     let dirty = false;
-    if (this.phase === 'playing' && this.flight.throttle > 0.65 && !this.flight.crashed && Math.random() < (this.effectiveLowSpec ? 0.24 : 0.55)) {
+    if (this.phase === 'playing' && !this.flight.crashed) {
       const b = computeAircraftBasis(this.flight.yaw, this.flight.pitch, this.flight.roll);
-      const p = this.puffData[this.puffIdx];
-      this.puffIdx = (this.puffIdx + 1) % this.puffData.length;
-      const tailDist = this.flight.aircraftId === 'kaan' ? 9.5 : 7.5;
-      p.x = this.flight.x - b.fx * tailDist;
-      p.y = this.flight.y - b.fy * tailDist;
-      p.z = this.flight.z - b.fz * tailDist;
-      p.vx = (Math.random() - 0.5) * 2;
-      p.vy = 0.8 + Math.random() * 1.4;
-      p.vz = (Math.random() - 0.5) * 2;
-      p.maxLife = this.flight.afterburner ? 1.1 : 0.65;
-      p.life = p.maxLife;
-      dirty = true;
+      if (this.flight.throttle > 0.65 && Math.random() < (this.effectiveLowSpec ? 0.28 : 0.62)) {
+        const tailDist = this.flight.aircraftId === 'kaan' ? 9.5 : 7.5;
+        this.spawnParticle(
+          this.flight.x - b.fx * tailDist,
+          this.flight.y - b.fy * tailDist,
+          this.flight.z - b.fz * tailDist,
+          (Math.random() - 0.5) * 2,
+          0.8 + Math.random() * 1.4,
+          (Math.random() - 0.5) * 2,
+          this.flight.afterburner ? 1.05 : 0.68,
+          this.flight.afterburner ? 1.05 : 0.75,
+          this.flight.afterburner ? 5.2 : 3.6,
+          this.flight.afterburner && Math.random() < 0.35 ? 0xff9e44 : 0xdce4ee,
+        );
+        dirty = true;
+      }
+
+      // High-G wingtip condensation vortex ribbons
+      if (!this.flight.onGround && this.flight.gLoad > 2.6 && this.flight.airspeed > 95 && Math.random() < 0.65) {
+        const wingSpan = this.flight.aircraftId === 'kaan' ? 6.4 : 4.8;
+        for (const side of [-1, 1] as const) {
+          this.spawnParticle(
+            this.flight.x + b.rx * wingSpan * side - b.fx * 1.5,
+            this.flight.y + b.ry * wingSpan * side - b.fy * 1.5,
+            this.flight.z + b.rz * wingSpan * side - b.fz * 1.5,
+            (Math.random() - 0.5) * 0.6,
+            (Math.random() - 0.5) * 0.6,
+            (Math.random() - 0.5) * 0.6,
+            0.75,
+            0.28,
+            1.4,
+            0xf1f5f9,
+          );
+        }
+        dirty = true;
+      }
     }
 
     for (let i = 0; i < this.puffData.length; i++) {
@@ -2071,7 +2304,7 @@ export class GokvatanEngine {
           p.z += p.vz * dt;
           const frac = 1 - Math.max(0, p.life / p.maxLife);
           this.dummyObj.position.set(p.x, p.y, p.z);
-          this.dummyObj.scale.setScalar(0.95 + frac * 4.8);
+          this.dummyObj.scale.setScalar(p.startScale + frac * (p.endScale - p.startScale));
         } else {
           this.dummyObj.position.set(0, -999, 0);
           this.dummyObj.scale.setScalar(0.001);
@@ -2571,6 +2804,8 @@ export class GokvatanEngine {
     this.sky.dispose();
     this.ocean.dispose();
     this.textures.disposeAll();
+    this.composer?.dispose();
+    this.composerTarget?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);
